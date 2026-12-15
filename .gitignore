@@ -1,0 +1,22 @@
+# ASP.NET Core
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# Angular
+node_modules/
+dist/
+.angular/
+
+# Environment and secrets
+.env
+.env.*
+appsettings.Local.json
+
+# IDE
+.vscode/
+
+# Logs
+*.log

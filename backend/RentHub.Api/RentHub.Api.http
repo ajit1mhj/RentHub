@@ -1,0 +1,6 @@
+@RentHub.Api_HostAddress = http://localhost:5186
+
+GET {{RentHub.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
