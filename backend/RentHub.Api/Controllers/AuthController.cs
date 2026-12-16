@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using RentHub.Application.DTOs.Auth;
 using RentHub.Application.Interfaces;
-
+using RentHub.Api.Services;
 namespace RentHub.Api.Controllers;
 
 [ApiController]
@@ -38,5 +38,42 @@ public class AuthController : ControllerBase
         }
 
         return StatusCode(201, result);
+    }
+    [AllowAnonymous]
+    [HttpPost("login")]
+    public async Task<IActionResult> Login(
+    LoginDto request,
+    [FromServices] JwtTokenService jwtTokenService,
+    CancellationToken cancellationToken)
+    {
+        if (!_environment.IsDevelopment())
+            return NotFound();
+
+        var result = await _authService.LoginAsync(
+            request, cancellationToken);
+
+        if (result == null)
+        {
+            return Unauthorized(new
+            {
+                Message = "Invalid login credentials."
+            });
+        }
+
+        return Ok(jwtTokenService.GenerateToken(result));
+    }
+    [Authorize]
+    [HttpGet("me")]
+    public IActionResult Me()
+    {
+        return Ok(new
+        {
+            UserId = User.FindFirst("sub")?.Value,
+            FullName = User.Identity?.Name,
+            OrganizationId =
+                User.FindFirst("organizationId")?.Value,
+            Roles = User.FindAll("role")
+                .Select(x => x.Value)
+        });
     }
 }

@@ -14,15 +14,19 @@ public class AuthService : IAuthService
 {
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly RentHubDbContext _context;
+    private readonly SignInManager<ApplicationUser> _signInManager;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
-        RentHubDbContext context)
+        RentHubDbContext context,
+        SignInManager<ApplicationUser> signInManager)
     {
         _userManager = userManager;
         _context = context;
+        _signInManager = signInManager;
     }
 
+    // User registration
     public async Task<RegisterResult> RegisterAsync(
         RegisterDto request,
         CancellationToken cancellationToken = default)
@@ -90,7 +94,6 @@ public class AuthService : IAuthService
                     new[] { "Role assignment failed." });
             }
 
-            // Commit all database changes
             await transaction.CommitAsync(cancellationToken);
 
             return new RegisterResult(
@@ -107,5 +110,51 @@ public class AuthService : IAuthService
                 false,
                 new[] { "Registration could not be completed." });
         }
-    }
-}
+    } // RegisterAsync ends here
+
+    // User login
+    public async Task<LoginResult?> LoginAsync(
+        LoginDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await _userManager.FindByEmailAsync(
+            request.Email.Trim());
+
+        if (user == null ||
+            !user.IsActive ||
+            user.TwoFactorEnabled)
+        {
+            return null;
+        }
+
+        var organizationActive =
+            await _context.Organizations.AnyAsync(
+                x => x.Id == user.OrganizationId && x.IsActive,
+                cancellationToken);
+
+        if (!organizationActive)
+        {
+            return null;
+        }
+
+        var result = await _signInManager.CheckPasswordSignInAsync(
+            user,
+            request.Password,
+            lockoutOnFailure: true);
+
+        if (!result.Succeeded)
+        {
+            return null;
+        }
+
+        var roles = await _userManager.GetRolesAsync(user);
+
+        return new LoginResult(
+            user.Id,
+            user.OrganizationId,
+            user.FullName,
+            user.Email!,
+            roles.ToArray());
+    } // LoginAsync ends here
+
+} // AuthService ends here
