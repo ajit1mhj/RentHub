@@ -1,9 +1,12 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using RentHub.Domain.Entities;
-
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using RentHub.Infrastructure.Identity;
 namespace RentHub.Infrastructure.Data;
 
-public class RentHubDbContext : DbContext
+public class RentHubDbContext
+    : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>
 {
     public RentHubDbContext(
         DbContextOptions<RentHubDbContext> options)
@@ -56,5 +59,14 @@ public class RentHubDbContext : DbContext
             .HasOne(x => x.Organization)
             .WithMany()
             .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ApplicationUser>()
+    .HasOne(x => x.Organization)
+    .WithMany()
+    .HasForeignKey(x => x.OrganizationId)
+    .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<ApplicationUser>()
+            .HasIndex(x => x.NormalizedEmail)
+            .IsUnique();
     }
 }
