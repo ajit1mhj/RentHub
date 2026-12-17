@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.EntityFrameworkCore;
 using RentHub.Application.Interfaces;
 using RentHub.Infrastructure;
 using RentHub.Infrastructure.Data;
@@ -41,8 +42,11 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 
 // Dependency Injection
 builder.Services.AddHttpContextAccessor();
+
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddScoped<ICurrentTenant, CurrentTenant>();
+builder.Services.AddScoped<IBranchService, BranchService>();
 
 // JWT Configuration
 var jwtKey = builder.Configuration["Jwt:Key"]
@@ -58,10 +62,12 @@ if (signingKey.Length < 32)
 }
 
 var jwtIssuer = builder.Configuration["Jwt:Issuer"]
-    ?? throw new InvalidOperationException("JWT issuer is missing.");
+    ?? throw new InvalidOperationException(
+        "JWT issuer is missing.");
 
 var jwtAudience = builder.Configuration["Jwt:Audience"]
-    ?? throw new InvalidOperationException("JWT audience is missing.");
+    ?? throw new InvalidOperationException(
+        "JWT audience is missing.");
 
 // Authentication
 builder.Services.AddAuthentication(
@@ -92,6 +98,82 @@ builder.Services.AddAuthentication(
 
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
+
+        // Validate current user and tenant membership
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+
+                var userId =
+                    principal?.FindFirst("sub")?.Value;
+
+                var organizationClaim =
+                    principal?.FindFirst("organizationId")?.Value;
+
+                // Validate JWT claims
+                if (!Guid.TryParse(userId, out var parsedUserId) ||
+                    !Guid.TryParse(
+                        organizationClaim,
+                        out var organizationId) ||
+                    parsedUserId == Guid.Empty ||
+                    organizationId == Guid.Empty)
+                {
+                    context.Fail("Invalid tenant claims.");
+                    return;
+                }
+
+                var services =
+                    context.HttpContext.RequestServices;
+
+                var userManager = services
+                    .GetRequiredService<UserManager<ApplicationUser>>();
+
+                var dbContext = services
+                    .GetRequiredService<RentHubDbContext>();
+
+                // Validate current user
+                var user = await userManager.FindByIdAsync(
+                    parsedUserId.ToString());
+
+                if (user == null ||
+                    !user.IsActive ||
+                    user.TwoFactorEnabled ||
+                    user.OrganizationId != organizationId)
+                {
+                    context.Fail("Invalid organization membership.");
+                    return;
+                }
+
+                // Validate organization status
+                var organizationActive =
+                    await dbContext.Organizations.AnyAsync(
+                        x => x.Id == organizationId &&
+                             x.IsActive,
+                        context.HttpContext.RequestAborted);
+
+                if (!organizationActive)
+                {
+                    context.Fail("Organization is inactive.");
+                    return;
+                }
+
+                // Validate current user roles
+                var currentRoles =
+                    await userManager.GetRolesAsync(user);
+
+                var tokenRoles = principal!.FindAll("role")
+                    .Select(x => x.Value);
+
+                if (!new HashSet<string>(currentRoles)
+                    .SetEquals(tokenRoles))
+                {
+                    context.Fail("User permissions have changed.");
+                    return;
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

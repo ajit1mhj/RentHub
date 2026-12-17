@@ -5,8 +5,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Validators\" />
     <Folder Include="Services\" />
+    <Folder Include="Validators\" />
   </ItemGroup>
 
   <PropertyGroup>

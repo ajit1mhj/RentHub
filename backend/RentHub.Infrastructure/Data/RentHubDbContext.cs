@@ -1,19 +1,30 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using RentHub.Domain.Entities;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using RentHub.Domain.Entities;
 using RentHub.Infrastructure.Identity;
+using RentHub.Application.Interfaces;
+
 namespace RentHub.Infrastructure.Data;
 
 public class RentHubDbContext
     : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>
 {
+    private readonly ICurrentTenant _currentTenant;
+
+    private Guid? CurrentOrganizationId =>
+        _currentTenant.OrganizationId;
+
+    // Constructor
     public RentHubDbContext(
-        DbContextOptions<RentHubDbContext> options)
+        DbContextOptions<RentHubDbContext> options,
+        ICurrentTenant currentTenant)
         : base(options)
     {
+        _currentTenant = currentTenant;
     }
 
+    // Database tables
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<Category> Categories => Set<Category>();
@@ -23,6 +34,7 @@ public class RentHubDbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        // Unique indexes
         modelBuilder.Entity<Category>()
             .HasIndex(x => new { x.OrganizationId, x.Name })
             .IsUnique();
@@ -31,42 +43,82 @@ public class RentHubDbContext
             .HasIndex(x => new { x.OrganizationId, x.AssetCode })
             .IsUnique();
 
+        // Asset and Branch relationship
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Branch)
             .WithMany()
-            .HasForeignKey(x => new { x.OrganizationId, x.BranchId })
-            .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.BranchId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
             .OnDelete(DeleteBehavior.Restrict);
 
+        // Asset and Category relationship
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Category)
             .WithMany()
-            .HasForeignKey(x => new { x.OrganizationId, x.CategoryId })
-            .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.CategoryId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
             .OnDelete(DeleteBehavior.Restrict);
 
+        // Branch and Organization relationship
         modelBuilder.Entity<Branch>()
             .HasOne(x => x.Organization)
             .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        // Category and Organization relationship
         modelBuilder.Entity<Category>()
             .HasOne(x => x.Organization)
             .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        // Asset and Organization relationship
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Organization)
             .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
             .OnDelete(DeleteBehavior.Restrict);
-        modelBuilder.Entity<ApplicationUser>()
-    .HasOne(x => x.Organization)
-    .WithMany()
-    .HasForeignKey(x => x.OrganizationId)
-    .OnDelete(DeleteBehavior.Restrict);
 
+        // ApplicationUser and Organization relationship
+        modelBuilder.Entity<ApplicationUser>()
+            .HasOne(x => x.Organization)
+            .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Unique user email
         modelBuilder.Entity<ApplicationUser>()
             .HasIndex(x => x.NormalizedEmail)
             .IsUnique();
+
+        // Global query filters for tenant isolation
+        modelBuilder.Entity<Branch>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        modelBuilder.Entity<Category>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        modelBuilder.Entity<Asset>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
     }
 }
