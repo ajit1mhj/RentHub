@@ -29,7 +29,7 @@ public class RentHubDbContext
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Asset> Assets => Set<Asset>();
-
+    public DbSet<AssetImage> AssetImages => Set<AssetImage>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -118,6 +118,38 @@ public class RentHubDbContext
                 x.OrganizationId == CurrentOrganizationId);
 
         modelBuilder.Entity<Asset>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+        modelBuilder.Entity<AssetImage>()
+    .HasOne(x => x.Asset)
+    .WithMany(x => x.Images)
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.AssetId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.Id
+    })
+    .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<AssetImage>()
+            .HasIndex(x => x.StorageKey)
+            .IsUnique();
+
+        modelBuilder.Entity<AssetImage>()
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.AssetId,
+                x.IsPrimary
+            })
+            .IsUnique()
+            .HasFilter("[IsPrimary] = 1");
+
+        modelBuilder.Entity<AssetImage>()
             .HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
     }

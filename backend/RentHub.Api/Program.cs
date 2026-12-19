@@ -49,6 +49,11 @@ builder.Services.AddScoped<ICurrentTenant, CurrentTenant>();
 builder.Services.AddScoped<IBranchService, BranchService>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<IAssetService, AssetService>();
+builder.Services.AddScoped<
+    IAssetImageStorage, LocalAssetImageStorage>();
+
+builder.Services.AddScoped<
+    IAssetImageService, AssetImageService>();
 // JWT Configuration
 var jwtKey = builder.Configuration["Jwt:Key"]
     ?? throw new InvalidOperationException(

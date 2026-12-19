@@ -15,5 +15,11 @@ public record AssetDto(
     string? Description,
     decimal DailyRate,
     decimal SecurityDeposit,
-    AssetStatus Status
+    AssetStatus Status,
+    string? Brand,
+    string? Model,
+    string? SerialNumber,
+    AssetCondition Condition,
+    DateOnly? PurchaseDate,
+    decimal? PurchasePrice
 );

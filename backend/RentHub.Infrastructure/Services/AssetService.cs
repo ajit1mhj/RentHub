@@ -42,17 +42,23 @@ public class AssetService : IAssetService
     }
 
     private static readonly Expression<Func<Asset, AssetDto>>
-        Projection = x => new AssetDto(
-            x.Id,
-            x.OrganizationId,
-            x.BranchId,
-            x.CategoryId,
-            x.AssetCode,
-            x.Name,
-            x.Description,
-            x.DailyRate,
-            x.SecurityDeposit,
-            x.Status);
+    Projection = x => new AssetDto(
+        x.Id,
+        x.OrganizationId,
+        x.BranchId,
+        x.CategoryId,
+        x.AssetCode,
+        x.Name,
+        x.Description,
+        x.DailyRate,
+        x.SecurityDeposit,
+        x.Status,
+        x.Brand,
+        x.Model,
+        x.SerialNumber,
+        x.Condition,
+        x.PurchaseDate,
+        x.PurchasePrice);
 
     // Search, filtering and pagination
     public async Task<PagedResult<AssetDto>> GetAllAsync(
@@ -61,14 +67,18 @@ public class AssetService : IAssetService
     {
         var assets = TenantAssets().AsNoTracking();
 
-        if (!string.IsNullOrWhiteSpace(query.Search))
-        {
-            var search = query.Search.Trim();
+    if (!string.IsNullOrWhiteSpace(query.Search))
+{
+    var search = query.Search.Trim();
 
-            assets = assets.Where(x =>
-                x.Name.Contains(search) ||
-                x.AssetCode.Contains(search));
-        }
+    assets = assets.Where(x =>
+        x.Name.Contains(search) ||
+        x.AssetCode.Contains(search) ||
+        (x.Brand != null && x.Brand.Contains(search)) ||
+        (x.Model != null && x.Model.Contains(search)) ||
+        (x.SerialNumber != null &&
+            x.SerialNumber.Contains(search)));
+}
 
         if (query.BranchId.HasValue)
         {
@@ -98,7 +108,7 @@ public class AssetService : IAssetService
             .Take(query.PageSize)
             .Select(Projection)
             .ToListAsync(cancellationToken);
-
+        
         return new PagedResult<AssetDto>(
             items,
             query.Page,
@@ -198,6 +208,12 @@ public class AssetService : IAssetService
         asset.Description = request.Description?.Trim();
         asset.DailyRate = request.DailyRate;
         asset.SecurityDeposit = request.SecurityDeposit;
+        asset.Brand = request.Brand?.Trim();
+        asset.Model = request.Model?.Trim();
+        asset.SerialNumber = request.SerialNumber?.Trim();
+        asset.Condition = request.Condition;
+        asset.PurchaseDate = request.PurchaseDate;
+        asset.PurchasePrice = request.PurchasePrice;
 
         if (isNew)
         {
@@ -318,6 +334,12 @@ public class AssetService : IAssetService
             asset.Description,
             asset.DailyRate,
             asset.SecurityDeposit,
-            asset.Status);
+            asset.Status,
+            asset.Brand,
+            asset.Model,
+            asset.SerialNumber,
+            asset.Condition,
+            asset.PurchaseDate,
+            asset.PurchasePrice);
     }
 }

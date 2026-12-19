@@ -23,4 +23,6 @@ public class AssetQueryDto
 
     [Range(1, 100)]
     public int PageSize { get; set; } = 10;
+    [EnumDataType(typeof(AssetCondition))]
+    public AssetCondition? Condition { get; set; }
 }

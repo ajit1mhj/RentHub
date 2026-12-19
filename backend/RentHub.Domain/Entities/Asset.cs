@@ -38,4 +38,24 @@ public class Asset : BaseEntity
     public Branch Branch { get; set; } = null!;
 
     public Category Category { get; set; } = null!;
+    [MaxLength(100)]
+    public string? Brand { get; set; }
+
+    [MaxLength(100)]
+    public string? Model { get; set; }
+
+    [MaxLength(100)]
+    public string? SerialNumber { get; set; }
+
+    public AssetCondition Condition { get; set; }
+        = AssetCondition.Unknown;
+
+    [Column(TypeName = "date")]
+    public DateOnly? PurchaseDate { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal? PurchasePrice { get; set; }
+    public ICollection<AssetImage> Images { get; set; }
+    = new List<AssetImage>();
+
 }
