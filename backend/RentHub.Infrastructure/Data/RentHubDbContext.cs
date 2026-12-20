@@ -30,6 +30,8 @@ public class RentHubDbContext
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<AssetImage> AssetImages => Set<AssetImage>();
+    public DbSet<Customer> Customers => Set<Customer>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -152,5 +154,35 @@ public class RentHubDbContext
         modelBuilder.Entity<AssetImage>()
             .HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
+
+        //Unique customer code
+        modelBuilder.Entity<Customer>()
+            .HasIndex(x => new
+                {
+                    x.OrganizationId,
+                    x.CustomerCode
+                    })
+             .IsUnique();
+
+        //Organization relationship
+        modelBuilder.Entity<Customer>()
+    .HasOne(x => x.Organization)
+    .WithMany()
+    .HasForeignKey(x => x.OrganizationId)
+    .OnDelete(DeleteBehavior.Restrict);
+
+        //Tenant isolation
+        modelBuilder.Entity<Customer>()
+    .HasQueryFilter(x =>
+        x.OrganizationId == CurrentOrganizationId);
+
+        //Customer search index
+        modelBuilder.Entity<Customer>()
+    .HasIndex(x => new
+    {
+        x.OrganizationId,
+        x.Phone
+    });
     }
+
 }

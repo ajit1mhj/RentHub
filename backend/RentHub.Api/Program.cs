@@ -52,6 +52,7 @@ builder.Services.AddScoped<IAssetService, AssetService>();
 builder.Services.AddScoped<IAssetImageStorage, LocalAssetImageStorage>();
 builder.Services.AddScoped<IAssetImageService, AssetImageService>();
 builder.Services.AddScoped<AssetQrCodeService>();
+builder.Services.AddScoped<ICustomerService, CustomerService>();
 // JWT Configuration
 var jwtKey = builder.Configuration["Jwt:Key"]
     ?? throw new InvalidOperationException(
