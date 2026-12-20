@@ -31,16 +31,21 @@ public class AssetImagesController : ControllerBase
         [FromForm] IFormFile? file,
         CancellationToken cancellationToken)
     {
-        if (file == null ||
-            file.Length == 0 ||
-            file.Length > 5 * 1024 * 1024)
+        if (file == null || file.Length == 0)
         {
             return BadRequest(new
             {
-                Message = "Select an image smaller than or equal to 5 MB."
+                message = "Please select an image."
             });
         }
 
+        if (file.Length > 5 * 1024 * 1024)
+        {
+            return BadRequest(new
+            {
+                message = "Image size must not exceed 5 MB."
+            });
+        }
         await using var stream = file.OpenReadStream();
 
         var result = await _imageService.UploadAsync(
@@ -105,5 +110,57 @@ public class AssetImagesController : ControllerBase
         Response.Headers["Cache-Control"] = "private, no-store";
 
         return File(image.Content, image.ContentType);
+    }
+    [HttpPatch("{imageId:guid}/primary")]
+    [Authorize(Roles = AppRoles.Owner + "," + AppRoles.Manager)]
+    public async Task<IActionResult> SetPrimary(
+    Guid assetId,
+    Guid imageId,
+    CancellationToken cancellationToken)
+    {
+        var result = await _imageService.SetPrimaryAsync(
+            assetId,
+            imageId,
+            cancellationToken);
+
+        return result switch
+        {
+            ImageMutationStatus.Success => NoContent(),
+
+            ImageMutationStatus.NotFound => NotFound(),
+
+            ImageMutationStatus.Conflict => Conflict(new
+            {
+                Message = "Image update conflict. Please try again."
+            }),
+
+            _ => StatusCode(500)
+        };
+    }
+    [HttpDelete("{imageId:guid}")]
+    [Authorize(Roles = AppRoles.Owner + "," + AppRoles.Manager)]
+    public async Task<IActionResult> Delete(
+    Guid assetId,
+    Guid imageId,
+    CancellationToken cancellationToken)
+    {
+        var result = await _imageService.DeleteAsync(
+            assetId,
+            imageId,
+            cancellationToken);
+
+        return result switch
+        {
+            ImageMutationStatus.Success => NoContent(),
+
+            ImageMutationStatus.NotFound => NotFound(),
+
+            ImageMutationStatus.Conflict => Conflict(new
+            {
+                Message = "Image deletion conflict. Please try again."
+            }),
+
+            _ => StatusCode(500)
+        };
     }
 }

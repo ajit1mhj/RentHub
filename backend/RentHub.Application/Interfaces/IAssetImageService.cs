@@ -20,4 +20,13 @@ public interface IAssetImageService
         Guid assetId,
         Guid imageId,
         CancellationToken cancellationToken = default);
+    Task<ImageMutationStatus> SetPrimaryAsync(
+    Guid assetId,
+    Guid imageId,
+    CancellationToken cancellationToken = default);
+
+    Task<ImageMutationStatus> DeleteAsync(
+        Guid assetId,
+        Guid imageId,
+        CancellationToken cancellationToken = default);
 }

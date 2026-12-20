@@ -21,5 +21,6 @@ public record AssetDto(
     string? SerialNumber,
     AssetCondition Condition,
     DateOnly? PurchaseDate,
-    decimal? PurchasePrice
+    decimal? PurchasePrice,
+    Guid? PrimaryImageId
 );

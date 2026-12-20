@@ -7,7 +7,8 @@ using RentHub.Application.DTOs.Assets;
 using RentHub.Application.Interfaces;
 using RentHub.Domain.Entities;
 using RentHub.Infrastructure.Data;
-
+using System.Data;
+using Microsoft.Extensions.Logging;
 namespace RentHub.Infrastructure.Services;
 
 public class AssetImageService : IAssetImageService
@@ -17,17 +18,18 @@ public class AssetImageService : IAssetImageService
     private readonly RentHubDbContext _context;
     private readonly ICurrentTenant _currentTenant;
     private readonly IAssetImageStorage _storage;
-
+    private readonly ILogger<AssetImageService> _logger;
     public AssetImageService(
-        RentHubDbContext context,
-        ICurrentTenant currentTenant,
-        IAssetImageStorage storage)
+    RentHubDbContext context,
+    ICurrentTenant currentTenant,
+    IAssetImageStorage storage,
+    ILogger<AssetImageService> logger)
     {
         _context = context;
         _currentTenant = currentTenant;
         _storage = storage;
+        _logger = logger;
     }
-
     private Guid GetOrganizationId()
     {
         return _currentTenant.OrganizationId
@@ -91,8 +93,7 @@ public class AssetImageService : IAssetImageService
             OrganizationId = organizationId,
             StorageKey = Guid.NewGuid(),
             ContentType = contentType,
-            FileSize = data.LongLength,
-            IsPrimary = !hasPrimary
+            FileSize = data.LongLength
         };
 
         await _storage.SaveAsync(
@@ -100,18 +101,25 @@ public class AssetImageService : IAssetImageService
             data,
             cancellationToken);
 
-        _context.AssetImages.Add(image);
-
         try
         {
-            await _context.SaveChangesAsync(
-                cancellationToken);
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            image.IsPrimary = !await TenantImages(assetId)
+                .AnyAsync(x => x.IsPrimary, cancellationToken);
+
+            _context.AssetImages.Add(image);
+
+            await _context.SaveChangesAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException ex)
-            when (ex.InnerException is SqlException
-            { Number: 2601 or 2627 or 547 })
+        catch (Exception ex) when (IsImageConflict(ex))
         {
-            await _storage.DeleteAsync(image.StorageKey);
+            await TryDeleteStoredFileAsync(image.StorageKey);
 
             return new ImageUploadResult(
                 ImageUploadStatus.Conflict);
@@ -217,4 +225,163 @@ public class AssetImageService : IAssetImageService
             image.IsPrimary,
             image.DisplayOrder);
     }
+    private IQueryable<AssetImage> TenantImages(Guid assetId)
+    {
+        var organizationId = GetOrganizationId();
+
+        return _context.AssetImages.Where(x =>
+            x.AssetId == assetId &&
+            x.OrganizationId == organizationId);
+
+    }
+    public async Task<ImageMutationStatus> SetPrimaryAsync(
+    Guid assetId,
+    Guid imageId,
+    CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            var images = TenantImages(assetId);
+
+            var exists = await images.AnyAsync(
+                x => x.Id == imageId,
+                cancellationToken);
+
+            if (!exists)
+                return ImageMutationStatus.NotFound;
+
+            // Remove previous primary image
+            await images
+                .Where(x => x.IsPrimary && x.Id != imageId)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(x => x.IsPrimary, false),
+                    cancellationToken);
+
+            // Set selected image as primary
+            var updated = await images
+                .Where(x => x.Id == imageId)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(x => x.IsPrimary, true),
+                    cancellationToken);
+
+            if (updated == 0)
+                return ImageMutationStatus.NotFound;
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return ImageMutationStatus.Success;
+        }
+        catch (Exception ex) when (IsImageConflict(ex))
+        {
+            return ImageMutationStatus.Conflict;
+        }
+    }
+    public async Task<ImageMutationStatus> DeleteAsync(
+    Guid assetId,
+    Guid imageId,
+    CancellationToken cancellationToken = default)
+    {
+        Guid storageKey;
+
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            var images = TenantImages(assetId);
+
+            var image = await images
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    x => x.Id == imageId,
+                    cancellationToken);
+
+            if (image == null)
+                return ImageMutationStatus.NotFound;
+
+            storageKey = image.StorageKey;
+
+            // Delete database metadata
+            var deleted = await images
+                .Where(x => x.Id == imageId)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            if (deleted == 0)
+                return ImageMutationStatus.NotFound;
+
+            // Select another primary image if necessary
+            var hasPrimary = await images.AnyAsync(
+                x => x.IsPrimary,
+                cancellationToken);
+
+            if (!hasPrimary)
+            {
+                var replacementId = await images
+                    .OrderBy(x => x.DisplayOrder)
+                    .ThenBy(x => x.CreatedAtUtc)
+                    .ThenBy(x => x.Id)
+                    .Select(x => (Guid?)x.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (replacementId.HasValue)
+                {
+                    await images
+                        .Where(x => x.Id == replacementId.Value)
+                        .ExecuteUpdateAsync(
+                            setters => setters
+                                .SetProperty(x => x.IsPrimary, true),
+                            cancellationToken);
+                }
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (Exception ex) when (IsImageConflict(ex))
+        {
+            return ImageMutationStatus.Conflict;
+        }
+
+        // Delete physical file only after database commit
+        await TryDeleteStoredFileAsync(storageKey);
+
+        return ImageMutationStatus.Success;
+    }
+    private static bool IsImageConflict(Exception ex)
+    {
+        return ex is SqlException
+        { Number: 1205 or 2601 or 2627 or 547 }
+
+            || ex is DbUpdateException
+            {
+                InnerException: SqlException
+                { Number: 1205 or 2601 or 2627 or 547 }
+            };
+    }
+
+    private async Task TryDeleteStoredFileAsync(Guid storageKey)
+    {
+        try
+        {
+            await _storage.DeleteAsync(storageKey);
+        }
+        catch (Exception ex)
+            when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Unable to remove image file {StorageKey}",
+                storageKey);
+        }
+    }
+
+   
 }

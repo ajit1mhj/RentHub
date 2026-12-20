@@ -30,3 +30,9 @@ public record ImageUploadResult(
     ImageUploadStatus Status,
     AssetImageDto? Image = null
 );
+public enum ImageMutationStatus
+{
+    Success,
+    NotFound,
+    Conflict
+}

@@ -42,24 +42,27 @@ public class AssetService : IAssetService
     }
 
     private static readonly Expression<Func<Asset, AssetDto>>
-    Projection = x => new AssetDto(
-        x.Id,
-        x.OrganizationId,
-        x.BranchId,
-        x.CategoryId,
-        x.AssetCode,
-        x.Name,
-        x.Description,
-        x.DailyRate,
-        x.SecurityDeposit,
-        x.Status,
-        x.Brand,
-        x.Model,
-        x.SerialNumber,
-        x.Condition,
-        x.PurchaseDate,
-        x.PurchasePrice);
-
+     Projection = x => new AssetDto(
+         x.Id,
+         x.OrganizationId,
+         x.BranchId,
+         x.CategoryId,
+         x.AssetCode,
+         x.Name,
+         x.Description,
+         x.DailyRate,
+         x.SecurityDeposit,
+         x.Status,
+         x.Brand,
+         x.Model,
+         x.SerialNumber,
+         x.Condition,
+         x.PurchaseDate,
+         x.PurchasePrice,
+         x.Images
+             .Where(i => i.IsPrimary)
+             .Select(i => (Guid?)i.Id)
+             .FirstOrDefault());
     // Search, filtering and pagination
     public async Task<PagedResult<AssetDto>> GetAllAsync(
         AssetQueryDto query,
@@ -251,7 +254,7 @@ public class AssetService : IAssetService
 
         return new AssetResult(
             AssetOperationStatus.Success,
-            MapToDto(asset));
+           await MapToDtoAsync(asset, cancellationToken));
     }
 
     // Update asset status
@@ -285,7 +288,7 @@ public class AssetService : IAssetService
 
         return new AssetResult(
             AssetOperationStatus.Success,
-            MapToDto(asset));
+           await MapToDtoAsync(asset, cancellationToken));
     }
 
     // Delete asset
@@ -322,8 +325,18 @@ public class AssetService : IAssetService
         }
     }
 
-    private static AssetDto MapToDto(Asset asset)
+    private async Task<AssetDto> MapToDtoAsync(
+    Asset asset,
+    CancellationToken cancellationToken)
     {
+        var primaryImageId = await _context.AssetImages
+            .AsNoTracking()
+            .Where(x => x.AssetId == asset.Id &&
+                        x.OrganizationId == asset.OrganizationId &&
+                        x.IsPrimary)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
         return new AssetDto(
             asset.Id,
             asset.OrganizationId,
@@ -340,6 +353,7 @@ public class AssetService : IAssetService
             asset.SerialNumber,
             asset.Condition,
             asset.PurchaseDate,
-            asset.PurchasePrice);
+            asset.PurchasePrice,
+            primaryImageId);
     }
 }
