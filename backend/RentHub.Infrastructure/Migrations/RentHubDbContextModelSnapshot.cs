@@ -434,6 +434,131 @@ namespace RentHub.Infrastructure.Migrations
                     b.ToTable("Organizations");
                 });
 
+            modelBuilder.Entity("RentHub.Domain.Entities.Reservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ReservationCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TotalRentalAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("TotalSecurityDeposit")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "CustomerId");
+
+                    b.HasIndex("OrganizationId", "ReservationCode")
+                        .IsUnique();
+
+                    b.ToTable("Reservations", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservations_DateRange", "[EndDate] > [StartDate] AND DATEDIFF(day, [StartDate], [EndDate]) <= 90");
+
+                            t.HasCheckConstraint("CK_Reservations_TotalRentalAmount", "[TotalRentalAmount] >= 0");
+
+                            t.HasCheckConstraint("CK_Reservations_TotalSecurityDeposit", "[TotalSecurityDeposit] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.ReservationAssetDay", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("RentalDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("OrganizationId", "AssetId", "RentalDate");
+
+                    b.HasIndex("OrganizationId", "ReservationId", "AssetId");
+
+                    b.ToTable("ReservationAssetDays");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.ReservationItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal>("DailyRate")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("SecurityDeposit")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "AssetId");
+
+                    b.ToTable("ReservationItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_ReservationItems_DailyRate", "[DailyRate] > 0");
+
+                            t.HasCheckConstraint("CK_ReservationItems_SecurityDeposit", "[SecurityDeposit] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("RentHub.Infrastructure.Identity.ApplicationUser", b =>
                 {
                     b.Property<Guid>("Id")
@@ -643,6 +768,59 @@ namespace RentHub.Infrastructure.Migrations
                     b.Navigation("Organization");
                 });
 
+            modelBuilder.Entity("RentHub.Domain.Entities.Reservation", b =>
+                {
+                    b.HasOne("RentHub.Domain.Entities.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Domain.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CustomerId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.ReservationAssetDay", b =>
+                {
+                    b.HasOne("RentHub.Domain.Entities.ReservationItem", "ReservationItem")
+                        .WithMany("ReservedDays")
+                        .HasForeignKey("OrganizationId", "ReservationId", "AssetId")
+                        .HasPrincipalKey("OrganizationId", "ReservationId", "AssetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ReservationItem");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.ReservationItem", b =>
+                {
+                    b.HasOne("RentHub.Domain.Entities.Asset", "Asset")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AssetId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Domain.Entities.Reservation", "Reservation")
+                        .WithMany("Items")
+                        .HasForeignKey("OrganizationId", "ReservationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Asset");
+
+                    b.Navigation("Reservation");
+                });
+
             modelBuilder.Entity("RentHub.Infrastructure.Identity.ApplicationUser", b =>
                 {
                     b.HasOne("RentHub.Domain.Entities.Organization", "Organization")
@@ -657,6 +835,16 @@ namespace RentHub.Infrastructure.Migrations
             modelBuilder.Entity("RentHub.Domain.Entities.Asset", b =>
                 {
                     b.Navigation("Images");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.Reservation", b =>
+                {
+                    b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.ReservationItem", b =>
+                {
+                    b.Navigation("ReservedDays");
                 });
 #pragma warning restore 612, 618
         }

@@ -53,7 +53,14 @@ builder.Services.AddScoped<IAssetImageStorage, LocalAssetImageStorage>();
 builder.Services.AddScoped<IAssetImageService, AssetImageService>();
 builder.Services.AddScoped<AssetQrCodeService>();
 builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<IAssetAvailabilityService, AssetAvailabilityService>();
+
+
+
+
+
 // JWT Configuration
+
 var jwtKey = builder.Configuration["Jwt:Key"]
     ?? throw new InvalidOperationException(
         "JWT signing key is missing.");

@@ -31,7 +31,14 @@ public class RentHubDbContext
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<AssetImage> AssetImages => Set<AssetImage>();
     public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Reservation> Reservations
+    => Set<Reservation>();
 
+    public DbSet<ReservationItem> ReservationItems
+        => Set<ReservationItem>();
+
+    public DbSet<ReservationAssetDay> ReservationAssetDays
+        => Set<ReservationAssetDay>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -183,6 +190,129 @@ public class RentHubDbContext
         x.OrganizationId,
         x.Phone
     });
+
+        modelBuilder.Entity<Reservation>()
+    .HasIndex(x => new
+    {
+        x.OrganizationId,
+        x.ReservationCode
+    })
+    .IsUnique();
+
+        modelBuilder.Entity<Reservation>()
+    .HasOne(x => x.Organization)
+    .WithMany()
+    .HasForeignKey(x => x.OrganizationId)
+    .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Reservation>()
+    .HasOne(x => x.Customer)
+    .WithMany()
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.CustomerId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.Id
+    })
+    .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<ReservationItem>()
+    .HasOne(x => x.Reservation)
+    .WithMany(x => x.Items)
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.ReservationId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.Id
+    })
+    .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ReservationItem>()
+    .HasOne(x => x.Asset)
+    .WithMany()
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.AssetId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.Id
+    })
+    .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ReservationAssetDay>()
+    .HasKey(x => new
+    {
+        x.OrganizationId,
+        x.AssetId,
+        x.RentalDate
+    });
+        modelBuilder.Entity<ReservationAssetDay>()
+    .HasOne(x => x.ReservationItem)
+    .WithMany(x => x.ReservedDays)
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.ReservationId,
+        x.AssetId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.ReservationId,
+        x.AssetId
+    })
+    .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Reservation>()
+    .HasQueryFilter(x =>
+        x.OrganizationId == CurrentOrganizationId);
+
+        modelBuilder.Entity<ReservationItem>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        modelBuilder.Entity<ReservationAssetDay>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+
+        modelBuilder.Entity<Reservation>()
+    .ToTable(t =>
+    {
+        t.HasCheckConstraint(
+            "CK_Reservations_DateRange",
+            "[EndDate] > [StartDate] AND " +
+            "DATEDIFF(day, [StartDate], [EndDate]) <= 90");
+
+        t.HasCheckConstraint(
+            "CK_Reservations_TotalRentalAmount",
+            "[TotalRentalAmount] >= 0");
+
+        t.HasCheckConstraint(
+            "CK_Reservations_TotalSecurityDeposit",
+            "[TotalSecurityDeposit] >= 0");
+    });
+
+        modelBuilder.Entity<ReservationItem>()
+            .ToTable(t =>
+            {
+                t.HasCheckConstraint(
+                    "CK_ReservationItems_DailyRate",
+                    "[DailyRate] > 0");
+
+                t.HasCheckConstraint(
+                    "CK_ReservationItems_SecurityDeposit",
+                    "[SecurityDeposit] >= 0");
+            });
     }
 
 }
