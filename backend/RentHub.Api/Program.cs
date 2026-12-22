@@ -54,7 +54,7 @@ builder.Services.AddScoped<IAssetImageService, AssetImageService>();
 builder.Services.AddScoped<AssetQrCodeService>();
 builder.Services.AddScoped<ICustomerService, CustomerService>();
 builder.Services.AddScoped<IAssetAvailabilityService, AssetAvailabilityService>();
-
+builder.Services.AddScoped<IReservationService,ReservationService>();
 
 
 
