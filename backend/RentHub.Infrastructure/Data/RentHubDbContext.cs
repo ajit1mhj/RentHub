@@ -312,7 +312,55 @@ public class RentHubDbContext
                 t.HasCheckConstraint(
                     "CK_ReservationItems_SecurityDeposit",
                     "[SecurityDeposit] >= 0");
+
+                t.HasCheckConstraint(
+    "CK_ReservationItems_HandoverState",
+    """
+    (
+        [CheckedOutAtUtc] IS NULL
+        AND [CheckoutCondition] IS NULL
+        AND [ReturnedAtUtc] IS NULL
+    )
+    OR
+    (
+        [CheckedOutAtUtc] IS NOT NULL
+        AND [CheckoutCondition] IS NOT NULL
+        AND [CheckoutCondition] IN (1, 2, 3, 4)
+        AND
+        (
+            [ReturnedAtUtc] IS NULL
+            OR [ReturnedAtUtc] >= [CheckedOutAtUtc]
+        )
+    )
+    """);
             });
+        modelBuilder.Entity<ReservationItem>()
+    .HasIndex(x => new
+    {
+        x.OrganizationId,
+        x.AssetId
+    })
+    .IsUnique()
+    .HasFilter(
+        "[CheckedOutAtUtc] IS NOT NULL AND " +
+        "[ReturnedAtUtc] IS NULL")
+    .HasDatabaseName(
+        "UX_ReservationItems_ActiveCheckout");
+
+        modelBuilder.Entity<Reservation>()
+    .HasOne<ApplicationUser>()
+    .WithMany()
+    .HasForeignKey(x => new
+    {
+        x.OrganizationId,
+        x.CheckedOutByUserId
+    })
+    .HasPrincipalKey(x => new
+    {
+        x.OrganizationId,
+        x.Id
+    })
+    .OnDelete(DeleteBehavior.Restrict);
     }
 
 }

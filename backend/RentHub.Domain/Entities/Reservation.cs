@@ -47,4 +47,10 @@ public class Reservation : BaseEntity
 
     public ICollection<ReservationItem> Items { get; set; }
         = new List<ReservationItem>();
+    public DateTimeOffset? CheckedOutAtUtc { get; set; }
+
+    public Guid? CheckedOutByUserId { get; set; }
+
+    [MaxLength(1000)]
+    public string? CheckoutNotes { get; set; }
 }

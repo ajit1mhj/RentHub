@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Text;
 using System.ComponentModel.DataAnnotations.Schema;
 using RentHub.Domain.Common;
+using System.ComponentModel.DataAnnotations;
+using RentHub.Domain.Enums;
 
 namespace RentHub.Domain.Entities;
 
@@ -28,4 +30,12 @@ public class ReservationItem : BaseEntity
 
     public ICollection<ReservationAssetDay> ReservedDays { get; set; }
         = new List<ReservationAssetDay>();
+    public AssetCondition? CheckoutCondition { get; set; }
+
+    [MaxLength(1000)]
+    public string? CheckoutNotes { get; set; }
+
+    public DateTimeOffset? CheckedOutAtUtc { get; set; }
+
+    public DateTimeOffset? ReturnedAtUtc { get; set; }
 }

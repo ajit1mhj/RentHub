@@ -440,6 +440,16 @@ namespace RentHub.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("CheckedOutAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("CheckedOutByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CheckoutNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -483,6 +493,8 @@ namespace RentHub.Infrastructure.Migrations
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "CheckedOutByUserId");
 
                     b.HasIndex("OrganizationId", "CustomerId");
 
@@ -529,6 +541,16 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<Guid>("AssetId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("CheckedOutAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("CheckoutCondition")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CheckoutNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -541,6 +563,9 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<Guid>("ReservationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("ReturnedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<decimal>("SecurityDeposit")
                         .HasColumnType("decimal(18,2)");
 
@@ -549,11 +574,16 @@ namespace RentHub.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OrganizationId", "AssetId");
+                    b.HasIndex("OrganizationId", "AssetId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReservationItems_ActiveCheckout")
+                        .HasFilter("[CheckedOutAtUtc] IS NOT NULL AND [ReturnedAtUtc] IS NULL");
 
                     b.ToTable("ReservationItems", t =>
                         {
                             t.HasCheckConstraint("CK_ReservationItems_DailyRate", "[DailyRate] > 0");
+
+                            t.HasCheckConstraint("CK_ReservationItems_HandoverState", "(\n    [CheckedOutAtUtc] IS NULL\n    AND [CheckoutCondition] IS NULL\n    AND [ReturnedAtUtc] IS NULL\n)\nOR\n(\n    [CheckedOutAtUtc] IS NOT NULL\n    AND [CheckoutCondition] IS NOT NULL\n    AND [CheckoutCondition] IN (1, 2, 3, 4)\n    AND\n    (\n        [ReturnedAtUtc] IS NULL\n        OR [ReturnedAtUtc] >= [CheckedOutAtUtc]\n    )\n)");
 
                             t.HasCheckConstraint("CK_ReservationItems_SecurityDeposit", "[SecurityDeposit] >= 0");
                         });
@@ -637,8 +667,6 @@ namespace RentHub.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("UserNameIndex")
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
-
-                    b.HasIndex("OrganizationId");
 
                     b.ToTable("AspNetUsers", (string)null);
                 });
@@ -775,6 +803,12 @@ namespace RentHub.Infrastructure.Migrations
                         .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CheckedOutByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RentHub.Domain.Entities.Customer", "Customer")
                         .WithMany()
