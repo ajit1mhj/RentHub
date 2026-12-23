@@ -507,6 +507,72 @@ namespace RentHub.Infrastructure.Migrations
                     b.ToTable("Organizations");
                 });
 
+            modelBuilder.Entity("RentHub.Domain.Entities.PaymentTransaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("Method")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("RecordedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "RecordedByUserId");
+
+                    b.HasIndex("OrganizationId", "RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "ReservationId", "Kind");
+
+                    b.ToTable("PaymentTransactions", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentTransaction_Amount", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_PaymentTransaction_Kind", "[Kind] IN (1, 2, 3, 4)");
+
+                            t.HasCheckConstraint("CK_PaymentTransaction_Method", "(\n    [Kind] IN (1, 2, 3) AND\n    [Method] IS NOT NULL AND\n    [Method] IN (1, 2, 3, 4)\n)\nOR\n(\n    [Kind] = 4 AND\n    [Method] IS NULL\n)");
+
+                            t.HasCheckConstraint("CK_PaymentTransaction_Reference", "[Method] IS NULL OR\n[Method] = 1 OR\n(\n    [ReferenceNumber] IS NOT NULL AND\n    LEN(LTRIM(RTRIM([ReferenceNumber]))) > 0\n)");
+                        });
+                });
+
             modelBuilder.Entity("RentHub.Domain.Entities.Reservation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -913,6 +979,33 @@ namespace RentHub.Infrastructure.Migrations
                     b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "IssuedByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Domain.Entities.Reservation", "Reservation")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ReservationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Organization");
+
+                    b.Navigation("Reservation");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.PaymentTransaction", b =>
+                {
+                    b.HasOne("RentHub.Domain.Entities.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "RecordedByUserId")
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

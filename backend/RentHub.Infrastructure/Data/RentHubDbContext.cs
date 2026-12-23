@@ -55,6 +55,10 @@ public class RentHubDbContext
 
     public DbSet<Invoice> Invoices => Set<Invoice>();
 
+    public DbSet<PaymentTransaction> PaymentTransactions
+    => Set<PaymentTransaction>();
+
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -654,6 +658,115 @@ public class RentHubDbContext
             (
                 [DamageFeeReason] IS NOT NULL AND
                 LEN(LTRIM(RTRIM([DamageFeeReason]))) > 0
+            )
+            """);
+            });
+
+            // Tenant isolation
+
+            entity.HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+        });
+
+        // Payment transaction configuration
+
+        modelBuilder.Entity<PaymentTransaction>(entity =>
+        {
+            entity.Property(x => x.Amount)
+                .HasPrecision(18, 2);
+
+            // Prevent duplicate payment requests
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.RequestId
+            })
+            .IsUnique();
+
+            // Optimize payment balance queries
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.ReservationId,
+                x.Kind
+            });
+
+            // Organization relationship
+
+            entity.HasOne(x => x.Organization)
+                .WithMany()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Reservation relationship
+
+            entity.HasOne(x => x.Reservation)
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.ReservationId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Employee relationship
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.RecordedByUserId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Database constraints
+
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_PaymentTransaction_Amount",
+                    "[Amount] > 0");
+
+                table.HasCheckConstraint(
+                    "CK_PaymentTransaction_Kind",
+                    "[Kind] IN (1, 2, 3, 4)");
+
+                table.HasCheckConstraint(
+                    "CK_PaymentTransaction_Method",
+                    """
+            (
+                [Kind] IN (1, 2, 3) AND
+                [Method] IS NOT NULL AND
+                [Method] IN (1, 2, 3, 4)
+            )
+            OR
+            (
+                [Kind] = 4 AND
+                [Method] IS NULL
+            )
+            """);
+
+                table.HasCheckConstraint(
+                    "CK_PaymentTransaction_Reference",
+                    """
+            [Method] IS NULL OR
+            [Method] = 1 OR
+            (
+                [ReferenceNumber] IS NOT NULL AND
+                LEN(LTRIM(RTRIM([ReferenceNumber]))) > 0
             )
             """);
             });
