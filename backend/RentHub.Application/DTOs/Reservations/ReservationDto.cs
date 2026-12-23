@@ -19,5 +19,12 @@ public record ReservationDto(
     decimal TotalSecurityDeposit,
     string? Notes,
     IReadOnlyList<ReservationItemDto> Items,
-    DateTimeOffset CreatedAtUtc
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? CheckedOutAtUtc,
+    Guid? CheckedOutByUserId,
+    string? CheckoutNotes,
+    DateTimeOffset? ReturnedAtUtc,
+    Guid? ReturnedByUserId,
+    string? ReturnNotes,
+    int? LateDays
 );

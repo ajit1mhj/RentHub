@@ -38,4 +38,13 @@ public class ReservationItem : BaseEntity
     public DateTimeOffset? CheckedOutAtUtc { get; set; }
 
     public DateTimeOffset? ReturnedAtUtc { get; set; }
+    public AssetCondition? ReturnCondition { get; set; }
+
+    [MaxLength(1000)]
+    public string? ReturnNotes { get; set; }
+
+    public bool? DamageReported { get; set; }
+
+    [MaxLength(1000)]
+    public string? DamageDescription { get; set; }
 }

@@ -25,34 +25,89 @@ public class RentHubDbContext
     }
 
     // Database tables
-    public DbSet<Organization> Organizations => Set<Organization>();
-    public DbSet<Branch> Branches => Set<Branch>();
-    public DbSet<Category> Categories => Set<Category>();
-    public DbSet<Asset> Assets => Set<Asset>();
-    public DbSet<AssetImage> AssetImages => Set<AssetImage>();
-    public DbSet<Customer> Customers => Set<Customer>();
+
+    public DbSet<Organization> Organizations
+        => Set<Organization>();
+
+    public DbSet<Branch> Branches
+        => Set<Branch>();
+
+    public DbSet<Category> Categories
+        => Set<Category>();
+
+    public DbSet<Asset> Assets
+        => Set<Asset>();
+
+    public DbSet<AssetImage> AssetImages
+        => Set<AssetImage>();
+
+    public DbSet<Customer> Customers
+        => Set<Customer>();
+
     public DbSet<Reservation> Reservations
-    => Set<Reservation>();
+        => Set<Reservation>();
 
     public DbSet<ReservationItem> ReservationItems
         => Set<ReservationItem>();
 
     public DbSet<ReservationAssetDay> ReservationAssetDays
         => Set<ReservationAssetDay>();
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+
+    protected override void OnModelCreating(
+        ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
-        // Unique indexes
+        // ============================================
+        // BRANCH CONFIGURATION
+        // ============================================
+
+        modelBuilder.Entity<Branch>()
+            .HasOne(x => x.Organization)
+            .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Branch>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        // ============================================
+        // CATEGORY CONFIGURATION
+        // ============================================
+
         modelBuilder.Entity<Category>()
-            .HasIndex(x => new { x.OrganizationId, x.Name })
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.Name
+            })
             .IsUnique();
 
+        modelBuilder.Entity<Category>()
+            .HasOne(x => x.Organization)
+            .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Category>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        // ============================================
+        // ASSET CONFIGURATION
+        // ============================================
+
         modelBuilder.Entity<Asset>()
-            .HasIndex(x => new { x.OrganizationId, x.AssetCode })
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.AssetCode
+            })
             .IsUnique();
 
         // Asset and Branch relationship
+
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Branch)
             .WithMany()
@@ -69,6 +124,7 @@ public class RentHubDbContext
             .OnDelete(DeleteBehavior.Restrict);
 
         // Asset and Category relationship
+
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Category)
             .WithMany()
@@ -84,28 +140,24 @@ public class RentHubDbContext
             })
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Branch and Organization relationship
-        modelBuilder.Entity<Branch>()
-            .HasOne(x => x.Organization)
-            .WithMany()
-            .HasForeignKey(x => x.OrganizationId)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        // Category and Organization relationship
-        modelBuilder.Entity<Category>()
-            .HasOne(x => x.Organization)
-            .WithMany()
-            .HasForeignKey(x => x.OrganizationId)
-            .OnDelete(DeleteBehavior.Restrict);
-
         // Asset and Organization relationship
+
         modelBuilder.Entity<Asset>()
             .HasOne(x => x.Organization)
             .WithMany()
             .HasForeignKey(x => x.OrganizationId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // ApplicationUser and Organization relationship
+        // Tenant isolation
+
+        modelBuilder.Entity<Asset>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        // ============================================
+        // APPLICATION USER CONFIGURATION
+        // ============================================
+
         modelBuilder.Entity<ApplicationUser>()
             .HasOne(x => x.Organization)
             .WithMany()
@@ -113,40 +165,37 @@ public class RentHubDbContext
             .OnDelete(DeleteBehavior.Restrict);
 
         // Unique user email
+
         modelBuilder.Entity<ApplicationUser>()
             .HasIndex(x => x.NormalizedEmail)
             .IsUnique();
 
-        // Global query filters for tenant isolation
-        modelBuilder.Entity<Branch>()
-            .HasQueryFilter(x =>
-                x.OrganizationId == CurrentOrganizationId);
+        // ============================================
+        // ASSET IMAGE CONFIGURATION
+        // ============================================
 
-        modelBuilder.Entity<Category>()
-            .HasQueryFilter(x =>
-                x.OrganizationId == CurrentOrganizationId);
-
-        modelBuilder.Entity<Asset>()
-            .HasQueryFilter(x =>
-                x.OrganizationId == CurrentOrganizationId);
         modelBuilder.Entity<AssetImage>()
-    .HasOne(x => x.Asset)
-    .WithMany(x => x.Images)
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.AssetId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.Id
-    })
-    .OnDelete(DeleteBehavior.Restrict);
+            .HasOne(x => x.Asset)
+            .WithMany(x => x.Images)
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.AssetId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Unique storage key
 
         modelBuilder.Entity<AssetImage>()
             .HasIndex(x => x.StorageKey)
             .IsUnique();
+
+        // Only one primary image per asset
 
         modelBuilder.Entity<AssetImage>()
             .HasIndex(x => new
@@ -158,209 +207,347 @@ public class RentHubDbContext
             .IsUnique()
             .HasFilter("[IsPrimary] = 1");
 
+        // Tenant isolation
+
         modelBuilder.Entity<AssetImage>()
             .HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
 
-        //Unique customer code
+        // ============================================
+        // CUSTOMER CONFIGURATION
+        // ============================================
+
+        // Unique customer code
+
         modelBuilder.Entity<Customer>()
             .HasIndex(x => new
-                {
-                    x.OrganizationId,
-                    x.CustomerCode
-                    })
-             .IsUnique();
+            {
+                x.OrganizationId,
+                x.CustomerCode
+            })
+            .IsUnique();
 
-        //Organization relationship
-        modelBuilder.Entity<Customer>()
-    .HasOne(x => x.Organization)
-    .WithMany()
-    .HasForeignKey(x => x.OrganizationId)
-    .OnDelete(DeleteBehavior.Restrict);
+        // Customer search index
 
-        //Tenant isolation
         modelBuilder.Entity<Customer>()
-    .HasQueryFilter(x =>
-        x.OrganizationId == CurrentOrganizationId);
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.Phone
+            });
 
-        //Customer search index
+        // Customer and Organization relationship
+
         modelBuilder.Entity<Customer>()
-    .HasIndex(x => new
-    {
-        x.OrganizationId,
-        x.Phone
-    });
+            .HasOne(x => x.Organization)
+            .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Tenant isolation
+
+        modelBuilder.Entity<Customer>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        // ============================================
+        // RESERVATION CONFIGURATION
+        // ============================================
+
+        // Unique reservation code
 
         modelBuilder.Entity<Reservation>()
-    .HasIndex(x => new
-    {
-        x.OrganizationId,
-        x.ReservationCode
-    })
-    .IsUnique();
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.ReservationCode
+            })
+            .IsUnique();
+
+        // Reservation and Organization relationship
 
         modelBuilder.Entity<Reservation>()
-    .HasOne(x => x.Organization)
-    .WithMany()
-    .HasForeignKey(x => x.OrganizationId)
-    .OnDelete(DeleteBehavior.Restrict);
+            .HasOne(x => x.Organization)
+            .WithMany()
+            .HasForeignKey(x => x.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Reservation and Customer relationship
 
         modelBuilder.Entity<Reservation>()
-    .HasOne(x => x.Customer)
-    .WithMany()
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.CustomerId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.Id
-    })
-    .OnDelete(DeleteBehavior.Restrict);
+            .HasOne(x => x.Customer)
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.CustomerId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Checkout employee relationship
+
+        modelBuilder.Entity<Reservation>()
+            .HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.CheckedOutByUserId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Return employee relationship
+
+        modelBuilder.Entity<Reservation>()
+            .HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.ReturnedByUserId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Tenant isolation
+
+        modelBuilder.Entity<Reservation>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+
+        // Reservation check constraints
+
+        modelBuilder.Entity<Reservation>()
+            .ToTable(t =>
+            {
+                // Valid rental date range
+
+                t.HasCheckConstraint(
+                    "CK_Reservations_DateRange",
+                    "[EndDate] > [StartDate] AND " +
+                    "DATEDIFF(day, [StartDate], [EndDate]) <= 90");
+
+                // Non-negative rental amount
+
+                t.HasCheckConstraint(
+                    "CK_Reservations_TotalRentalAmount",
+                    "[TotalRentalAmount] >= 0");
+
+                // Non-negative security deposit
+
+                t.HasCheckConstraint(
+                    "CK_Reservations_TotalSecurityDeposit",
+                    "[TotalSecurityDeposit] >= 0");
+
+                // Valid reservation return state
+
+                t.HasCheckConstraint(
+                    "CK_Reservations_ReturnState",
+                    """
+                    (
+                        [ReturnedAtUtc] IS NULL
+                        AND [ReturnedByUserId] IS NULL
+                        AND [LateDays] IS NULL
+                        AND [Status] <> 4
+                    )
+                    OR
+                    (
+                        [ReturnedAtUtc] IS NOT NULL
+                        AND [ReturnedByUserId] IS NOT NULL
+                        AND [CheckedOutAtUtc] IS NOT NULL
+                        AND [ReturnedAtUtc] >= [CheckedOutAtUtc]
+                        AND [LateDays] IS NOT NULL
+                        AND [LateDays] >= 0
+                        AND [Status] = 4
+                    )
+                    """);
+            });
+
+        // ============================================
+        // RESERVATION ITEM CONFIGURATION
+        // ============================================
+
+        // ReservationItem and Reservation relationship
 
         modelBuilder.Entity<ReservationItem>()
-    .HasOne(x => x.Reservation)
-    .WithMany(x => x.Items)
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.ReservationId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.Id
-    })
-    .OnDelete(DeleteBehavior.Restrict);
-        modelBuilder.Entity<ReservationItem>()
-    .HasOne(x => x.Asset)
-    .WithMany()
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.AssetId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.Id
-    })
-    .OnDelete(DeleteBehavior.Restrict);
-        modelBuilder.Entity<ReservationAssetDay>()
-    .HasKey(x => new
-    {
-        x.OrganizationId,
-        x.AssetId,
-        x.RentalDate
-    });
-        modelBuilder.Entity<ReservationAssetDay>()
-    .HasOne(x => x.ReservationItem)
-    .WithMany(x => x.ReservedDays)
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.ReservationId,
-        x.AssetId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.ReservationId,
-        x.AssetId
-    })
-    .OnDelete(DeleteBehavior.Restrict);
+            .HasOne(x => x.Reservation)
+            .WithMany(x => x.Items)
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.ReservationId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
 
-        modelBuilder.Entity<Reservation>()
-    .HasQueryFilter(x =>
-        x.OrganizationId == CurrentOrganizationId);
+        // ReservationItem and Asset relationship
+
+        modelBuilder.Entity<ReservationItem>()
+            .HasOne(x => x.Asset)
+            .WithMany()
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.AssetId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.Id
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Prevent simultaneous physical checkouts
+
+        modelBuilder.Entity<ReservationItem>()
+            .HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.AssetId
+            })
+            .IsUnique()
+            .HasFilter(
+                "[CheckedOutAtUtc] IS NOT NULL AND " +
+                "[ReturnedAtUtc] IS NULL")
+            .HasDatabaseName(
+                "UX_ReservationItems_ActiveCheckout");
+
+        // Tenant isolation
 
         modelBuilder.Entity<ReservationItem>()
             .HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
 
-        modelBuilder.Entity<ReservationAssetDay>()
-            .HasQueryFilter(x =>
-                x.OrganizationId == CurrentOrganizationId);
-
-
-        modelBuilder.Entity<Reservation>()
-    .ToTable(t =>
-    {
-        t.HasCheckConstraint(
-            "CK_Reservations_DateRange",
-            "[EndDate] > [StartDate] AND " +
-            "DATEDIFF(day, [StartDate], [EndDate]) <= 90");
-
-        t.HasCheckConstraint(
-            "CK_Reservations_TotalRentalAmount",
-            "[TotalRentalAmount] >= 0");
-
-        t.HasCheckConstraint(
-            "CK_Reservations_TotalSecurityDeposit",
-            "[TotalSecurityDeposit] >= 0");
-    });
+        // Reservation item check constraints
 
         modelBuilder.Entity<ReservationItem>()
             .ToTable(t =>
             {
+                // Positive daily rental rate
+
                 t.HasCheckConstraint(
                     "CK_ReservationItems_DailyRate",
                     "[DailyRate] > 0");
+
+                // Non-negative security deposit
 
                 t.HasCheckConstraint(
                     "CK_ReservationItems_SecurityDeposit",
                     "[SecurityDeposit] >= 0");
 
+                // Valid checkout and return timestamps
+
                 t.HasCheckConstraint(
-    "CK_ReservationItems_HandoverState",
-    """
-    (
-        [CheckedOutAtUtc] IS NULL
-        AND [CheckoutCondition] IS NULL
-        AND [ReturnedAtUtc] IS NULL
-    )
-    OR
-    (
-        [CheckedOutAtUtc] IS NOT NULL
-        AND [CheckoutCondition] IS NOT NULL
-        AND [CheckoutCondition] IN (1, 2, 3, 4)
-        AND
-        (
-            [ReturnedAtUtc] IS NULL
-            OR [ReturnedAtUtc] >= [CheckedOutAtUtc]
-        )
-    )
-    """);
+                    "CK_ReservationItems_HandoverState",
+                    """
+                    (
+                        [CheckedOutAtUtc] IS NULL
+                        AND [CheckoutCondition] IS NULL
+                        AND [ReturnedAtUtc] IS NULL
+                    )
+                    OR
+                    (
+                        [CheckedOutAtUtc] IS NOT NULL
+                        AND [CheckoutCondition] IS NOT NULL
+                        AND [CheckoutCondition] IN (1, 2, 3, 4)
+                        AND
+                        (
+                            [ReturnedAtUtc] IS NULL
+                            OR [ReturnedAtUtc] >= [CheckedOutAtUtc]
+                        )
+                    )
+                    """);
+
+                // Valid return inspection
+
+                t.HasCheckConstraint(
+                    "CK_ReservationItems_ReturnInspection",
+                    """
+                    (
+                        [ReturnedAtUtc] IS NULL
+                        AND [ReturnCondition] IS NULL
+                        AND [DamageReported] IS NULL
+                        AND [DamageDescription] IS NULL
+                    )
+                    OR
+                    (
+                        [ReturnedAtUtc] IS NOT NULL
+                        AND [ReturnCondition] IS NOT NULL
+                        AND [ReturnCondition] IN (1, 2, 3, 4)
+                        AND [DamageReported] IS NOT NULL
+                        AND
+                        (
+                            (
+                                [DamageReported] = 0
+                                AND [DamageDescription] IS NULL
+                            )
+                            OR
+                            (
+                                [DamageReported] = 1
+                                AND [DamageDescription] IS NOT NULL
+                                AND LEN(LTRIM(RTRIM([DamageDescription]))) > 0
+                            )
+                        )
+                    )
+                    """);
             });
-        modelBuilder.Entity<ReservationItem>()
-    .HasIndex(x => new
-    {
-        x.OrganizationId,
-        x.AssetId
-    })
-    .IsUnique()
-    .HasFilter(
-        "[CheckedOutAtUtc] IS NOT NULL AND " +
-        "[ReturnedAtUtc] IS NULL")
-    .HasDatabaseName(
-        "UX_ReservationItems_ActiveCheckout");
 
-        modelBuilder.Entity<Reservation>()
-    .HasOne<ApplicationUser>()
-    .WithMany()
-    .HasForeignKey(x => new
-    {
-        x.OrganizationId,
-        x.CheckedOutByUserId
-    })
-    .HasPrincipalKey(x => new
-    {
-        x.OrganizationId,
-        x.Id
-    })
-    .OnDelete(DeleteBehavior.Restrict);
+        // ============================================
+        // RESERVATION ASSET DAY CONFIGURATION
+        // ============================================
+
+        // Composite primary key
+        // Prevents double booking
+
+        modelBuilder.Entity<ReservationAssetDay>()
+            .HasKey(x => new
+            {
+                x.OrganizationId,
+                x.AssetId,
+                x.RentalDate
+            });
+
+        // ReservationAssetDay and ReservationItem relationship
+
+        modelBuilder.Entity<ReservationAssetDay>()
+            .HasOne(x => x.ReservationItem)
+            .WithMany(x => x.ReservedDays)
+            .HasForeignKey(x => new
+            {
+                x.OrganizationId,
+                x.ReservationId,
+                x.AssetId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.OrganizationId,
+                x.ReservationId,
+                x.AssetId
+            })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Tenant isolation
+
+        modelBuilder.Entity<ReservationAssetDay>()
+            .HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
     }
-
 }

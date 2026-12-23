@@ -459,6 +459,9 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<DateOnly>("EndDate")
                         .HasColumnType("date");
 
+                    b.Property<int?>("LateDays")
+                        .HasColumnType("int");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -470,6 +473,16 @@ namespace RentHub.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ReturnNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTimeOffset?>("ReturnedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ReturnedByUserId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -501,9 +514,13 @@ namespace RentHub.Infrastructure.Migrations
                     b.HasIndex("OrganizationId", "ReservationCode")
                         .IsUnique();
 
+                    b.HasIndex("OrganizationId", "ReturnedByUserId");
+
                     b.ToTable("Reservations", t =>
                         {
                             t.HasCheckConstraint("CK_Reservations_DateRange", "[EndDate] > [StartDate] AND DATEDIFF(day, [StartDate], [EndDate]) <= 90");
+
+                            t.HasCheckConstraint("CK_Reservations_ReturnState", "(\n    [ReturnedAtUtc] IS NULL\n    AND [ReturnedByUserId] IS NULL\n    AND [LateDays] IS NULL\n    AND [Status] <> 4\n)\nOR\n(\n    [ReturnedAtUtc] IS NOT NULL\n    AND [ReturnedByUserId] IS NOT NULL\n    AND [CheckedOutAtUtc] IS NOT NULL\n    AND [ReturnedAtUtc] >= [CheckedOutAtUtc]\n    AND [LateDays] IS NOT NULL\n    AND [LateDays] >= 0\n    AND [Status] = 4\n)");
 
                             t.HasCheckConstraint("CK_Reservations_TotalRentalAmount", "[TotalRentalAmount] >= 0");
 
@@ -557,11 +574,25 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<decimal>("DailyRate")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("DamageDescription")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool?>("DamageReported")
+                        .HasColumnType("bit");
+
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("ReservationId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("ReturnCondition")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReturnNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<DateTimeOffset?>("ReturnedAtUtc")
                         .HasColumnType("datetimeoffset");
@@ -584,6 +615,8 @@ namespace RentHub.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_ReservationItems_DailyRate", "[DailyRate] > 0");
 
                             t.HasCheckConstraint("CK_ReservationItems_HandoverState", "(\n    [CheckedOutAtUtc] IS NULL\n    AND [CheckoutCondition] IS NULL\n    AND [ReturnedAtUtc] IS NULL\n)\nOR\n(\n    [CheckedOutAtUtc] IS NOT NULL\n    AND [CheckoutCondition] IS NOT NULL\n    AND [CheckoutCondition] IN (1, 2, 3, 4)\n    AND\n    (\n        [ReturnedAtUtc] IS NULL\n        OR [ReturnedAtUtc] >= [CheckedOutAtUtc]\n    )\n)");
+
+                            t.HasCheckConstraint("CK_ReservationItems_ReturnInspection", "(\n    [ReturnedAtUtc] IS NULL\n    AND [ReturnCondition] IS NULL\n    AND [DamageReported] IS NULL\n    AND [DamageDescription] IS NULL\n)\nOR\n(\n    [ReturnedAtUtc] IS NOT NULL\n    AND [ReturnCondition] IS NOT NULL\n    AND [ReturnCondition] IN (1, 2, 3, 4)\n    AND [DamageReported] IS NOT NULL\n    AND\n    (\n        (\n            [DamageReported] = 0\n            AND [DamageDescription] IS NULL\n        )\n        OR\n        (\n            [DamageReported] = 1\n            AND [DamageDescription] IS NOT NULL\n            AND LEN(LTRIM(RTRIM([DamageDescription]))) > 0\n        )\n    )\n)");
 
                             t.HasCheckConstraint("CK_ReservationItems_SecurityDeposit", "[SecurityDeposit] >= 0");
                         });
@@ -816,6 +849,12 @@ namespace RentHub.Infrastructure.Migrations
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ReturnedByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Customer");
 

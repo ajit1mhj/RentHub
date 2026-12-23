@@ -26,4 +26,13 @@ public interface IReservationService
 
     Task<ReservationStatsDto> GetStatsAsync(
         CancellationToken cancellationToken = default);
+    Task<ReservationResult> CheckoutAsync(
+    Guid id,
+    CheckoutReservationDto request,
+    CancellationToken cancellationToken = default);
+
+    Task<ReservationResult> ReturnAsync(
+    Guid id,
+    ReturnReservationDto request,
+    CancellationToken cancellationToken = default);
 }

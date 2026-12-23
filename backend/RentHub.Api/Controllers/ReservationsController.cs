@@ -166,4 +166,90 @@ public class ReservationsController : ControllerBase
 
         return Ok(result);
     }
+    [HttpPatch("{id:guid}/checkout")]
+    [Authorize(Roles =
+    AppRoles.Owner + "," +
+    AppRoles.Manager + "," +
+    AppRoles.Staff)]
+    public async Task<IActionResult> Checkout(
+    Guid id,
+    [FromBody] CheckoutReservationDto request,
+    CancellationToken cancellationToken)
+    {
+        var result = await _reservationService.CheckoutAsync(
+            id,
+            request,
+            cancellationToken);
+
+        return result.Status switch
+        {
+            ReservationOperationStatus.Success =>
+                Ok(result.Reservation),
+
+            ReservationOperationStatus.NotFound =>
+                NotFound(new
+                {
+                    message = "Reservation not found."
+                }),
+
+            ReservationOperationStatus.InvalidRequest =>
+                BadRequest(new
+                {
+                    message = result.Message
+                }),
+
+            ReservationOperationStatus.InvalidStatus or
+            ReservationOperationStatus.InactiveCustomer or
+            ReservationOperationStatus.AssetUnavailable or
+            ReservationOperationStatus.Conflict =>
+                Conflict(new
+                {
+                    message = result.Message
+                }),
+
+            _ => StatusCode(500)
+        };
+    }
+    [HttpPatch("{id:guid}/return")]
+    [Authorize(Roles =
+    AppRoles.Owner + "," +
+    AppRoles.Manager + "," +
+    AppRoles.Staff)]
+    public async Task<IActionResult> Return(
+    Guid id,
+    [FromBody] ReturnReservationDto request,
+    CancellationToken cancellationToken)
+    {
+        var result = await _reservationService.ReturnAsync(
+            id,
+            request,
+            cancellationToken);
+
+        return result.Status switch
+        {
+            ReservationOperationStatus.Success =>
+                Ok(result.Reservation),
+
+            ReservationOperationStatus.NotFound =>
+                NotFound(new
+                {
+                    message = "Reservation not found."
+                }),
+
+            ReservationOperationStatus.InvalidRequest =>
+                BadRequest(new
+                {
+                    message = result.Message
+                }),
+
+            ReservationOperationStatus.InvalidStatus or
+            ReservationOperationStatus.Conflict =>
+                Conflict(new
+                {
+                    message = result.Message
+                }),
+
+            _ => StatusCode(500)
+        };
+    }
 }

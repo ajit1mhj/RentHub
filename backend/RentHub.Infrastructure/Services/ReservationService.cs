@@ -329,42 +329,7 @@ public class ReservationService : IReservationService
 
     // MAP RESERVATION TO DTO
 
-    private static ReservationDto MapToDto(
-        Reservation reservation)
-    {
-        var rentalDays =
-            reservation.EndDate.DayNumber -
-            reservation.StartDate.DayNumber;
-
-        var items = reservation.Items
-            .Select(x => new ReservationItemDto(
-                x.Id,
-                x.AssetId,
-                x.Asset.AssetCode,
-                x.Asset.Name,
-                x.DailyRate,
-                x.SecurityDeposit,
-                x.DailyRate * rentalDays
-            ))
-            .ToList();
-
-        return new ReservationDto(
-            reservation.Id,
-            reservation.OrganizationId,
-            reservation.CustomerId,
-            reservation.Customer.FullName,
-            reservation.ReservationCode,
-            reservation.StartDate,
-            reservation.EndDate,
-            rentalDays,
-            reservation.Status,
-            reservation.TotalRentalAmount,
-            reservation.TotalSecurityDeposit,
-            reservation.Notes,
-            items,
-            reservation.CreatedAtUtc
-        );
-    }
+   
 
     private static ReservationResult InvalidRequest(
         string message)
@@ -623,5 +588,570 @@ public class ReservationService : IReservationService
         return stats ?? new ReservationStatsDto(
             0, 0, 0, 0, 0, 0);
     }
- 
+    public async Task<ReservationResult> CheckoutAsync(
+    Guid id,
+    CheckoutReservationDto request,
+    CancellationToken cancellationToken = default)
+    {
+        var organizationId = GetOrganizationId();
+
+        var userId = _currentTenant.UserId
+            ?? throw new UnauthorizedAccessException(
+                "User context is missing.");
+
+        // Validate checkout request
+
+        if (request.Items == null ||
+            request.Items.Length == 0 ||
+            request.Items.Length >
+                ReservationRules.MaxAssetsPerReservation)
+        {
+            return InvalidRequest("Invalid number of assets.");
+        }
+
+        if (request.Items.Any(x =>
+            x == null ||
+            x.AssetId == Guid.Empty ||
+            !x.Condition.HasValue ||
+            x.Condition.Value == AssetCondition.Unknown ||
+            !Enum.IsDefined(x.Condition.Value) ||
+            x.Notes?.Length > 1000))
+        {
+            return InvalidRequest(
+                "Invalid asset details or condition.");
+        }
+
+        if (request.Items.Select(x => x.AssetId)
+            .Distinct().Count() != request.Items.Length)
+        {
+            return InvalidRequest(
+                "Duplicate assets are not allowed.");
+        }
+
+        if (request.Notes?.Length > 1000)
+        {
+            return InvalidRequest("Notes are too long.");
+        }
+
+        try
+        {
+            // Begin transaction
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Retrieve reservation
+
+            var reservation = await TenantReservations()
+                .Include(x => x.Customer)
+                .Include(x => x.Items)
+                    .ThenInclude(x => x.Asset)
+                .FirstOrDefaultAsync(
+                    x => x.Id == id,
+                    cancellationToken);
+
+            if (reservation == null)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.NotFound);
+            }
+
+            // Check reservation status
+
+            if (reservation.Status !=
+                ReservationStatus.Confirmed)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.InvalidStatus,
+                    Message:
+                        "Only confirmed reservations can be checked out.");
+            }
+
+            // Validate checkout date
+
+            var today = ReservationRules.Today();
+
+            if (today < reservation.StartDate ||
+                today >= reservation.EndDate)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.InvalidStatus,
+                    Message:
+                        "Checkout must occur within the reserved rental period.");
+            }
+
+            // Validate customer
+
+            if (!reservation.Customer.IsActive)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.InactiveCustomer,
+                    Message: "Customer is inactive.");
+            }
+
+            // Match request items against reservation items
+
+            var checkoutItems = request.Items
+                .ToDictionary(x => x.AssetId);
+
+            if (reservation.Items.Count == 0 ||
+                reservation.Items.Count != checkoutItems.Count ||
+                reservation.Items.Any(x =>
+                    !checkoutItems.ContainsKey(x.AssetId)))
+            {
+                return InvalidRequest(
+                    "Checkout must include all reserved assets.");
+            }
+
+            // Validate current item state
+
+            if (reservation.Items.Any(x =>
+                x.CheckedOutAtUtc.HasValue ||
+                x.ReturnedAtUtc.HasValue))
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.Conflict,
+                    Message: "Invalid reservation item state.");
+            }
+
+            // Validate operational asset status
+
+            if (reservation.Items.Any(x =>
+                x.Asset.Status != AssetStatus.Active))
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.AssetUnavailable,
+                    Message:
+                        "One or more assets are not operational.");
+            }
+
+            var assetIds = reservation.Items
+                .Select(x => x.AssetId)
+                .ToArray();
+
+            // Verify today's daily allocations
+
+            var allocatedToday =
+                await _context.ReservationAssetDays.CountAsync(
+                    x => x.OrganizationId == organizationId &&
+                         x.ReservationId == reservation.Id &&
+                         x.RentalDate == today &&
+                         assetIds.Contains(x.AssetId),
+                    cancellationToken);
+
+            if (allocatedToday != assetIds.Length)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.Conflict,
+                    Message: "Reservation allocations are incomplete.");
+            }
+
+            // Check physical asset availability
+
+            var hasActiveCheckout =
+                await _context.ReservationItems.AnyAsync(
+                    x => x.OrganizationId == organizationId &&
+                         x.ReservationId != reservation.Id &&
+                         assetIds.Contains(x.AssetId) &&
+                         x.CheckedOutAtUtc != null &&
+                         x.ReturnedAtUtc == null,
+                    cancellationToken);
+
+            if (hasActiveCheckout)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.AssetUnavailable,
+                    Message:
+                        "One or more assets have not been returned by another customer.");
+            }
+
+            // Record checkout information
+
+            var now = DateTimeOffset.UtcNow;
+
+            foreach (var item in reservation.Items)
+            {
+                var checkoutItem =
+                    checkoutItems[item.AssetId];
+
+                item.CheckoutCondition =
+                    checkoutItem.Condition!.Value;
+
+                item.CheckoutNotes =
+                    string.IsNullOrWhiteSpace(checkoutItem.Notes)
+                        ? null
+                        : checkoutItem.Notes.Trim();
+
+                item.CheckedOutAtUtc = now;
+
+                item.UpdatedAtUtc = now;
+            }
+
+            // Update reservation
+
+            reservation.Status =
+                ReservationStatus.CheckedOut;
+
+            reservation.CheckedOutAtUtc = now;
+
+            reservation.CheckedOutByUserId = userId;
+
+            reservation.CheckoutNotes =
+                string.IsNullOrWhiteSpace(request.Notes)
+                    ? null
+                    : request.Notes.Trim();
+
+            reservation.UpdatedAtUtc = now;
+
+            // Save database changes
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
+
+            var result = MapToDto(reservation);
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return new ReservationResult(
+                ReservationOperationStatus.Success,
+                result);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return CheckoutConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 2601 or 2627 or 1205 })
+        {
+            return CheckoutConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number is 2601 or 2627 or 1205)
+        {
+            return CheckoutConflict();
+        }
+    }
+    private static ReservationResult CheckoutConflict()
+    {
+        return new ReservationResult(
+            ReservationOperationStatus.Conflict,
+            Message:
+                "Checkout conflict. Refresh the reservation and try again.");
+    }
+    private static ReservationDto MapToDto(
+    Reservation reservation)
+    {
+        var rentalDays =
+            reservation.EndDate.DayNumber -
+            reservation.StartDate.DayNumber;
+
+        var items = reservation.Items
+            .Select(x => new ReservationItemDto(
+                x.Id,
+                x.AssetId,
+                x.Asset.AssetCode,
+                x.Asset.Name,
+                x.DailyRate,
+                x.SecurityDeposit,
+                x.DailyRate * rentalDays,
+                x.CheckoutCondition,
+                x.CheckoutNotes,
+                x.CheckedOutAtUtc,
+                x.ReturnedAtUtc,
+                x.ReturnCondition,
+                x.ReturnNotes,
+                x.DamageReported,
+                x.DamageDescription
+            ))
+            .ToList();
+
+        return new ReservationDto(
+            reservation.Id,
+            reservation.OrganizationId,
+            reservation.CustomerId,
+            reservation.Customer.FullName,
+            reservation.ReservationCode,
+            reservation.StartDate,
+            reservation.EndDate,
+            rentalDays,
+            reservation.Status,
+            reservation.TotalRentalAmount,
+            reservation.TotalSecurityDeposit,
+            reservation.Notes,
+            items,
+            reservation.CreatedAtUtc,
+            reservation.CheckedOutAtUtc,
+            reservation.CheckedOutByUserId,
+            reservation.CheckoutNotes,
+            reservation.ReturnedAtUtc,
+            reservation.ReturnedByUserId,
+            reservation.ReturnNotes,
+            reservation.LateDays
+        );
+    }
+    public async Task<ReservationResult> ReturnAsync(
+    Guid id,
+    ReturnReservationDto request,
+    CancellationToken cancellationToken = default)
+    {
+        var organizationId = GetOrganizationId();
+
+        var userId = _currentTenant.UserId
+            ?? throw new UnauthorizedAccessException(
+                "User context is missing.");
+
+        // Validate request
+
+        if (request.Items == null ||
+            request.Items.Length == 0 ||
+            request.Items.Length >
+                ReservationRules.MaxAssetsPerReservation)
+        {
+            return InvalidRequest("Invalid number of assets.");
+        }
+
+        if (request.Items.Any(x =>
+            x == null ||
+            x.AssetId == Guid.Empty ||
+            !x.Condition.HasValue ||
+            x.Condition.Value == AssetCondition.Unknown ||
+            !Enum.IsDefined(x.Condition.Value) ||
+            !x.DamageReported.HasValue ||
+            x.Notes?.Length > 1000 ||
+            x.DamageDescription?.Length > 1000))
+        {
+            return InvalidRequest("Invalid return details.");
+        }
+
+        if (request.Items.Select(x => x.AssetId)
+            .Distinct().Count() != request.Items.Length)
+        {
+            return InvalidRequest(
+                "Duplicate assets are not allowed.");
+        }
+
+        if (request.Notes?.Length > 1000)
+        {
+            return InvalidRequest("Notes are too long.");
+        }
+
+        foreach (var item in request.Items)
+        {
+            if (item.DamageReported == true &&
+                string.IsNullOrWhiteSpace(item.DamageDescription))
+            {
+                return InvalidRequest(
+                    "Damage description is required.");
+            }
+
+            if (item.DamageReported == false &&
+                !string.IsNullOrWhiteSpace(item.DamageDescription))
+            {
+                return InvalidRequest(
+                    "Damage description requires reported damage.");
+            }
+        }
+
+        try
+        {
+            // Begin transaction
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Retrieve reservation
+
+            var reservation = await TenantReservations()
+                .Include(x => x.Customer)
+                .Include(x => x.Items)
+                    .ThenInclude(x => x.Asset)
+                .FirstOrDefaultAsync(
+                    x => x.Id == id,
+                    cancellationToken);
+
+            if (reservation == null)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.NotFound);
+            }
+
+            // Validate reservation status
+
+            if (reservation.Status !=
+                ReservationStatus.CheckedOut)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.InvalidStatus,
+                    Message:
+                        "Only checked-out reservations can be returned.");
+            }
+
+            // Match all returned assets
+
+            var returnItems = request.Items
+                .ToDictionary(x => x.AssetId);
+
+            if (reservation.Items.Count == 0 ||
+                reservation.Items.Count != returnItems.Count ||
+                reservation.Items.Any(x =>
+                    !returnItems.ContainsKey(x.AssetId)))
+            {
+                return InvalidRequest(
+                    "Return must include all reserved assets.");
+            }
+
+            // Validate checkout state
+
+            if (!reservation.CheckedOutAtUtc.HasValue ||
+                reservation.Items.Any(x =>
+                    !x.CheckedOutAtUtc.HasValue ||
+                    !x.CheckoutCondition.HasValue ||
+                    x.ReturnedAtUtc.HasValue))
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.Conflict,
+                    Message: "Invalid checkout state.");
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var today = ReservationRules.Today();
+
+            if (now < reservation.CheckedOutAtUtc.Value ||
+                reservation.Items.Any(x =>
+                    now < x.CheckedOutAtUtc!.Value))
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.Conflict,
+                    Message: "Invalid return timestamp.");
+            }
+
+            // Calculate late days
+
+            var lateDays = Math.Max(
+                0,
+                today.DayNumber -
+                reservation.EndDate.DayNumber);
+
+            // Process each returned asset
+
+            foreach (var item in reservation.Items)
+            {
+                var returnItem = returnItems[item.AssetId];
+
+                item.ReturnCondition =
+                    returnItem.Condition!.Value;
+
+                item.DamageReported =
+                    returnItem.DamageReported!.Value;
+
+                item.DamageDescription =
+                    item.DamageReported == true
+                        ? returnItem.DamageDescription!.Trim()
+                        : null;
+
+                item.ReturnNotes =
+                    string.IsNullOrWhiteSpace(returnItem.Notes)
+                        ? null
+                        : returnItem.Notes.Trim();
+
+                item.ReturnedAtUtc = now;
+                item.UpdatedAtUtc = now;
+
+                // Update actual asset condition
+
+                item.Asset.Condition =
+                    returnItem.Condition.Value;
+
+                // Mark damaged assets as unavailable
+
+                if (item.DamageReported == true &&
+                    item.Asset.Status != AssetStatus.Retired)
+                {
+                    item.Asset.Status = AssetStatus.Damaged;
+                }
+                else if (
+                    returnItem.Condition == AssetCondition.Poor &&
+                    item.Asset.Status == AssetStatus.Active)
+                {
+                    item.Asset.Status =
+                        AssetStatus.UnderMaintenance;
+                }
+
+                item.Asset.UpdatedAtUtc = now;
+            }
+
+            // Release future unused reserved days
+
+            var unusedDays =
+                await _context.ReservationAssetDays
+                    .Where(x =>
+                        x.OrganizationId == organizationId &&
+                        x.ReservationId == reservation.Id &&
+                        x.RentalDate > today)
+                    .ToListAsync(cancellationToken);
+
+            _context.ReservationAssetDays.RemoveRange(
+                unusedDays);
+
+            // Complete reservation
+
+            reservation.Status =
+                ReservationStatus.Completed;
+
+            reservation.ReturnedAtUtc = now;
+
+            reservation.ReturnedByUserId = userId;
+
+            reservation.LateDays = lateDays;
+
+            reservation.ReturnNotes =
+                string.IsNullOrWhiteSpace(request.Notes)
+                    ? null
+                    : request.Notes.Trim();
+
+            reservation.UpdatedAtUtc = now;
+
+            // Save everything
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
+
+            var result = MapToDto(reservation);
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return new ReservationResult(
+                ReservationOperationStatus.Success,
+                result);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ReturnConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 1205 })
+        {
+            return ReturnConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number == 1205)
+        {
+            return ReturnConflict();
+        }
+    }
+    private static ReservationResult ReturnConflict()
+    {
+        return new ReservationResult(
+            ReservationOperationStatus.Conflict,
+            Message:
+                "Return conflict. Refresh the reservation and try again.");
+    }
 }

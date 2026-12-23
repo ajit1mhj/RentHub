@@ -53,4 +53,12 @@ public class Reservation : BaseEntity
 
     [MaxLength(1000)]
     public string? CheckoutNotes { get; set; }
+    public DateTimeOffset? ReturnedAtUtc { get; set; }
+
+    public Guid? ReturnedByUserId { get; set; }
+
+    [MaxLength(1000)]
+    public string? ReturnNotes { get; set; }
+
+    public int? LateDays { get; set; }
 }
