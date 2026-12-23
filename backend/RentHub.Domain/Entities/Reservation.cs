@@ -61,4 +61,5 @@ public class Reservation : BaseEntity
     public string? ReturnNotes { get; set; }
 
     public int? LateDays { get; set; }
+    
 }

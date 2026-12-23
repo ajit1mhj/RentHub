@@ -53,6 +53,8 @@ public class RentHubDbContext
     public DbSet<ReservationAssetDay> ReservationAssetDays
         => Set<ReservationAssetDay>();
 
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -549,5 +551,117 @@ public class RentHubDbContext
         modelBuilder.Entity<ReservationAssetDay>()
             .HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
+
+        // Invoice configuration
+
+        modelBuilder.Entity<Invoice>(entity =>
+        {
+            // Unique invoice number per organization
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.InvoiceNumber
+            })
+            .IsUnique();
+
+            // Only one invoice per reservation
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.ReservationId
+            })
+            .IsUnique();
+
+            // Monetary precision
+
+            entity.Property(x => x.RentalAmount)
+                .HasPrecision(18, 2);
+
+            entity.Property(x => x.LateFee)
+                .HasPrecision(18, 2);
+
+            entity.Property(x => x.DamageFee)
+                .HasPrecision(18, 2);
+
+            entity.Property(x => x.TotalAmount)
+                .HasPrecision(18, 2);
+
+            // Organization relationship
+
+            entity.HasOne(x => x.Organization)
+                .WithMany()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Reservation relationship
+
+            entity.HasOne(x => x.Reservation)
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.ReservationId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // User who issued the invoice
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.IssuedByUserId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Database constraints
+
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_Invoice_NonNegativeAmounts",
+                    """
+            [RentalAmount] >= 0 AND
+            [LateFee] >= 0 AND
+            [DamageFee] >= 0 AND
+            [TotalAmount] >= 0
+            """);
+
+                table.HasCheckConstraint(
+                    "CK_Invoice_TotalAmount",
+                    """
+            [TotalAmount] =
+                [RentalAmount] + [LateFee] + [DamageFee]
+            """);
+
+                table.HasCheckConstraint(
+                    "CK_Invoice_DamageFeeReason",
+                    """
+            [DamageFee] = 0 OR
+            (
+                [DamageFeeReason] IS NOT NULL AND
+                LEN(LTRIM(RTRIM([DamageFeeReason]))) > 0
+            )
+            """);
+            });
+
+            // Tenant isolation
+
+            entity.HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+        });
     }
 }
