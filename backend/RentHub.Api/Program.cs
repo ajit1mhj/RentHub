@@ -57,7 +57,7 @@ builder.Services.AddScoped<IAssetAvailabilityService, AssetAvailabilityService>(
 builder.Services.AddScoped<IReservationService,ReservationService>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
-
+builder.Services.AddScoped<IDepositService, DepositService>();
 
 // JWT Configuration
 

@@ -11,5 +11,9 @@ public enum PaymentOperationStatus
     InvoiceNotFound,
     Overpayment,
     Conflict,
-    Unauthorized
+    Unauthorized,
+    ReservationNotFound,
+    InvalidReservationStatus,
+    DepositLimitExceeded,
+    InsufficientDeposit
 }
