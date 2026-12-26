@@ -1,8 +1,16 @@
-﻿using System;
+﻿namespace RentHub.Application.DTOs.Invoices;
 
-public class Class1
-{
-	public Class1()
-	{
-	}
-}
+public record InvoiceBalanceDto(
+    Guid Id,
+    Guid ReservationId,
+    string InvoiceNumber,
+    string ReservationCode,
+    string CustomerName,
+    decimal TotalAmount,
+    decimal RentalPayments,
+    decimal DepositApplied,
+    decimal PaidAmount,
+    decimal OutstandingBalance,
+    InvoicePaymentStatus PaymentStatus,
+    DateTimeOffset IssuedAtUtc
+);

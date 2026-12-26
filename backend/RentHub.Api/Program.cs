@@ -39,7 +39,8 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 .AddRoles<IdentityRole<Guid>>()
 .AddSignInManager()
 .AddEntityFrameworkStores<RentHubDbContext>();
-
+QuestPDF.Settings.License =
+    QuestPDF.Infrastructure.LicenseType.Community;
 // Dependency Injection
 builder.Services.AddHttpContextAccessor();
 
@@ -58,7 +59,7 @@ builder.Services.AddScoped<IReservationService,ReservationService>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<IDepositService, DepositService>();
-
+builder.Services.AddScoped<InvoicePdfService,InvoicePdfService>();
 // JWT Configuration
 
 var jwtKey = builder.Configuration["Jwt:Key"]
