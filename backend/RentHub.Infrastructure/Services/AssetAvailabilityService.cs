@@ -98,6 +98,15 @@ public class AssetAvailabilityService
                     x.Model.Contains(search)));
         }
 
+
+        // Exclude assets that are currently under maintenance
+        assets = assets.Where(asset =>
+    !_context.MaintenanceRecords.Any(maintenance =>
+        maintenance.OrganizationId == organizationId &&
+        maintenance.AssetId == asset.Id &&
+        maintenance.ClosedAtUtc == null));
+
+
         // Pagination
         var page = Math.Max(query.Page, 1);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);

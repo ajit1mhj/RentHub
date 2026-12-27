@@ -58,7 +58,8 @@ public class RentHubDbContext
     public DbSet<PaymentTransaction> PaymentTransactions
     => Set<PaymentTransaction>();
 
-
+    public DbSet<AssetMaintenance> MaintenanceRecords
+    => Set<AssetMaintenance>();
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -767,6 +768,248 @@ public class RentHubDbContext
             (
                 [ReferenceNumber] IS NOT NULL AND
                 LEN(LTRIM(RTRIM([ReferenceNumber]))) > 0
+            )
+            """);
+            });
+
+            // Tenant isolation
+
+            entity.HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+        });
+        // Asset maintenance configuration
+
+        modelBuilder.Entity<AssetMaintenance>(entity =>
+        {
+            // Unique maintenance code
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.MaintenanceCode
+            })
+            .IsUnique();
+
+            // Only one active maintenance job per asset
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.AssetId
+            })
+            .IsUnique()
+            .HasFilter("[ClosedAtUtc] IS NULL")
+            .HasDatabaseName("UX_AssetMaintenance_OpenJob");
+
+            // Optimize asset maintenance history
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.AssetId,
+                x.CreatedAtUtc
+            });
+
+            // Optimize maintenance status filtering
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.Status,
+                x.CreatedAtUtc
+            });
+
+            // Monetary precision
+
+            entity.Property(x => x.ActualCost)
+                .HasPrecision(18, 2);
+
+            // Concurrency configuration
+
+            entity.Property(x => x.RowVersion)
+                .IsRowVersion();
+
+            // Organization relationship
+
+            entity.HasOne(x => x.Organization)
+                .WithMany()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Asset relationship
+
+            entity.HasOne(x => x.Asset)
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.AssetId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Employee who opened maintenance
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.OpenedByUserId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Employee who started maintenance
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.StartedByUserId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Employee who closed maintenance
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => new
+                {
+                    x.OrganizationId,
+                    x.ClosedByUserId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.OrganizationId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Database constraints
+
+            entity.ToTable("MaintenanceRecords", table =>
+            {
+                // Valid maintenance type
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_Type",
+                    "[Type] IN (1, 2, 3)");
+
+                // Valid maintenance status
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_Status",
+                    "[Status] IN (1, 2, 3, 4)");
+
+                // Previous status excludes retired assets
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_PreviousAssetStatus",
+                    "[PreviousAssetStatus] IN (1, 2, 4)");
+
+                // Start information must be consistent
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_StartInformation",
+                    """
+            (
+                [StartedAtUtc] IS NULL AND
+                [StartedByUserId] IS NULL
+            )
+            OR
+            (
+                [StartedAtUtc] IS NOT NULL AND
+                [StartedByUserId] IS NOT NULL AND
+                [StartedAtUtc] >= [CreatedAtUtc]
+            )
+            """);
+
+                // Maintenance lifecycle
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_Lifecycle",
+                    """
+            (
+                [Status] = 1 AND
+                [StartedAtUtc] IS NULL AND
+                [ClosedAtUtc] IS NULL
+            )
+            OR
+            (
+                [Status] = 2 AND
+                [StartedAtUtc] IS NOT NULL AND
+                [ClosedAtUtc] IS NULL
+            )
+            OR
+            (
+                [Status] = 3 AND
+                [StartedAtUtc] IS NOT NULL AND
+                [ClosedAtUtc] IS NOT NULL
+            )
+            OR
+            (
+                [Status] = 4 AND
+                [StartedAtUtc] IS NULL AND
+                [ClosedAtUtc] IS NOT NULL
+            )
+            """);
+
+                // Closure information
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_ClosureInformation",
+                    """
+            (
+                [ClosedAtUtc] IS NULL AND
+                [ClosedByUserId] IS NULL AND
+                [ResolutionNotes] IS NULL
+            )
+            OR
+            (
+                [ClosedAtUtc] IS NOT NULL AND
+                [ClosedByUserId] IS NOT NULL AND
+                [ClosedAtUtc] >= [CreatedAtUtc] AND
+                (
+                    [StartedAtUtc] IS NULL OR
+                    [ClosedAtUtc] >= [StartedAtUtc]
+                ) AND
+                [ResolutionNotes] IS NOT NULL AND
+                LEN(LTRIM(RTRIM([ResolutionNotes]))) > 0
+            )
+            """);
+
+                // Maintenance result validation
+
+                table.HasCheckConstraint(
+                    "CK_Maintenance_Result",
+                    """
+            (
+                [Status] = 3 AND
+                [ActualCost] IS NOT NULL AND
+                [ActualCost] >= 0 AND
+                [ResultCondition] IS NOT NULL AND
+                [ResultCondition] IN (1, 2, 3, 4)
+            )
+            OR
+            (
+                [Status] <> 3 AND
+                [ActualCost] IS NULL AND
+                [ResultCondition] IS NULL
             )
             """);
             });

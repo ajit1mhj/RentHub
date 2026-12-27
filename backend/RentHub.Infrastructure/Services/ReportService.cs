@@ -86,9 +86,9 @@ public class ReportService : IReportService
             .Where(x =>
                 x.OrganizationId == organizationId.Value);
 
-        // ==========================================
+       
         // MONTHLY INVOICED REVENUE
-        // ==========================================
+    
 
         var monthlyInvoices = await invoices
             .Where(x =>
@@ -115,9 +115,9 @@ public class ReportService : IReportService
             })
             .ToListAsync(cancellationToken);
 
-        // ==========================================
+      
         // MONTHLY PAYMENT TRANSACTIONS
-        // ==========================================
+     
 
         var monthlyPayments = await payments
             .Where(x =>
@@ -154,9 +154,9 @@ public class ReportService : IReportService
                 ?.Amount ?? 0m;
         }
 
-        // ==========================================
+  
         // GENERATE ALL 12 MONTHS
-        // ==========================================
+    
 
         var months = Enumerable.Range(1, 12)
             .Select(month =>
@@ -203,9 +203,8 @@ public class ReportService : IReportService
             })
             .ToList();
 
-        // ==========================================
         // ANNUAL TOTALS
-        // ==========================================
+     
 
         var yearTotals = new FinancialTotalsDto(
             months.Sum(x =>
@@ -233,18 +232,18 @@ public class ReportService : IReportService
                 x.Totals.DepositApplied)
         );
 
-        // ==========================================
+        
         // ALL-TIME INVOICED AMOUNT
-        // ==========================================
+        
 
         var totalInvoiced = await invoices
             .SumAsync(
                 x => (decimal?)x.TotalAmount,
                 cancellationToken) ?? 0m;
 
-        // ==========================================
+      
         // ALL-TIME PAYMENT TOTALS
-        // ==========================================
+    
 
         var paymentTotals = await payments
             .GroupBy(x => x.Kind)
@@ -264,9 +263,9 @@ public class ReportService : IReportService
                 ?.Amount ?? 0m;
         }
 
-        // ==========================================
+       
         // COUNT OUTSTANDING INVOICES
-        // ==========================================
+     
 
         var outstandingInvoiceCount =
             await invoices.CountAsync(
@@ -288,9 +287,9 @@ public class ReportService : IReportService
                     ),
                 cancellationToken);
 
-        // ==========================================
+   
         // CURRENT FINANCIAL BALANCES
-        // ==========================================
+  
 
         var balances = new FinancialBalancesDto(
             totalInvoiced,
@@ -315,9 +314,8 @@ public class ReportService : IReportService
         await transaction.CommitAsync(
             cancellationToken);
 
-        // ==========================================
         // RETURN REPORT
-        // ==========================================
+       
 
         return new FinancialReportDto(
             year,

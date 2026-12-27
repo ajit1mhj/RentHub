@@ -144,6 +144,22 @@ public class ReservationService : IReservationService
                     ReservationOperationStatus.AssetUnavailable,
                     Message: "One or more assets are inactive.");
             }
+            // Check for active maintenance jobs
+
+            var hasActiveMaintenance =
+                await _context.MaintenanceRecords.AnyAsync(
+                    x => x.OrganizationId == organizationId &&
+                         assetIds.Contains(x.AssetId) &&
+                         x.ClosedAtUtc == null,
+                    cancellationToken);
+
+            if (hasActiveMaintenance)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.AssetUnavailable,
+                    Message:
+                        "One or more assets are under maintenance.");
+            }
 
             // Check for overlapping daily allocations
 
@@ -593,6 +609,7 @@ public class ReservationService : IReservationService
     CheckoutReservationDto request,
     CancellationToken cancellationToken = default)
     {
+
         var organizationId = GetOrganizationId();
 
         var userId = _currentTenant.UserId
@@ -657,7 +674,26 @@ public class ReservationService : IReservationService
                 return new ReservationResult(
                     ReservationOperationStatus.NotFound);
             }
+            // Check for active maintenance
 
+            var maintenanceAssetIds = reservation.Items
+                .Select(x => x.AssetId)
+                .ToArray();
+
+            var hasActiveMaintenance =
+                await _context.MaintenanceRecords.AnyAsync(
+                    x => x.OrganizationId == organizationId &&
+                         maintenanceAssetIds.Contains(x.AssetId) &&
+                         x.ClosedAtUtc == null,
+                    cancellationToken);
+
+            if (hasActiveMaintenance)
+            {
+                return new ReservationResult(
+                    ReservationOperationStatus.AssetUnavailable,
+                    Message:
+                        "Checkout failed because one or more assets are under maintenance.");
+            }
             // Check reservation status
 
             if (reservation.Status !=

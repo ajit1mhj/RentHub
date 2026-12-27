@@ -277,6 +277,125 @@ namespace RentHub.Infrastructure.Migrations
                     b.ToTable("AssetImages");
                 });
 
+            modelBuilder.Entity("RentHub.Domain.Entities.AssetMaintenance", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("ActualCost")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ClosedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateOnly?>("ExpectedCompletionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("MaintenanceCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<Guid>("OpenedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PreviousAssetStatus")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResolutionNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int?>("ResultCondition")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset?>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("StartedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VendorName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "AssetId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AssetMaintenance_OpenJob")
+                        .HasFilter("[ClosedAtUtc] IS NULL");
+
+                    b.HasIndex("OrganizationId", "ClosedByUserId");
+
+                    b.HasIndex("OrganizationId", "MaintenanceCode")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "OpenedByUserId");
+
+                    b.HasIndex("OrganizationId", "StartedByUserId");
+
+                    b.HasIndex("OrganizationId", "AssetId", "CreatedAtUtc");
+
+                    b.HasIndex("OrganizationId", "Status", "CreatedAtUtc");
+
+                    b.ToTable("MaintenanceRecords", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Maintenance_ClosureInformation", "(\n    [ClosedAtUtc] IS NULL AND\n    [ClosedByUserId] IS NULL AND\n    [ResolutionNotes] IS NULL\n)\nOR\n(\n    [ClosedAtUtc] IS NOT NULL AND\n    [ClosedByUserId] IS NOT NULL AND\n    [ClosedAtUtc] >= [CreatedAtUtc] AND\n    (\n        [StartedAtUtc] IS NULL OR\n        [ClosedAtUtc] >= [StartedAtUtc]\n    ) AND\n    [ResolutionNotes] IS NOT NULL AND\n    LEN(LTRIM(RTRIM([ResolutionNotes]))) > 0\n)");
+
+                            t.HasCheckConstraint("CK_Maintenance_Lifecycle", "(\n    [Status] = 1 AND\n    [StartedAtUtc] IS NULL AND\n    [ClosedAtUtc] IS NULL\n)\nOR\n(\n    [Status] = 2 AND\n    [StartedAtUtc] IS NOT NULL AND\n    [ClosedAtUtc] IS NULL\n)\nOR\n(\n    [Status] = 3 AND\n    [StartedAtUtc] IS NOT NULL AND\n    [ClosedAtUtc] IS NOT NULL\n)\nOR\n(\n    [Status] = 4 AND\n    [StartedAtUtc] IS NULL AND\n    [ClosedAtUtc] IS NOT NULL\n)");
+
+                            t.HasCheckConstraint("CK_Maintenance_PreviousAssetStatus", "[PreviousAssetStatus] IN (1, 2, 4)");
+
+                            t.HasCheckConstraint("CK_Maintenance_Result", "(\n    [Status] = 3 AND\n    [ActualCost] IS NOT NULL AND\n    [ActualCost] >= 0 AND\n    [ResultCondition] IS NOT NULL AND\n    [ResultCondition] IN (1, 2, 3, 4)\n)\nOR\n(\n    [Status] <> 3 AND\n    [ActualCost] IS NULL AND\n    [ResultCondition] IS NULL\n)");
+
+                            t.HasCheckConstraint("CK_Maintenance_StartInformation", "(\n    [StartedAtUtc] IS NULL AND\n    [StartedByUserId] IS NULL\n)\nOR\n(\n    [StartedAtUtc] IS NOT NULL AND\n    [StartedByUserId] IS NOT NULL AND\n    [StartedAtUtc] >= [CreatedAtUtc]\n)");
+
+                            t.HasCheckConstraint("CK_Maintenance_Status", "[Status] IN (1, 2, 3, 4)");
+
+                            t.HasCheckConstraint("CK_Maintenance_Type", "[Type] IN (1, 2, 3)");
+                        });
+                });
+
             modelBuilder.Entity("RentHub.Domain.Entities.Branch", b =>
                 {
                     b.Property<Guid>("Id")
@@ -933,6 +1052,45 @@ namespace RentHub.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Asset");
+                });
+
+            modelBuilder.Entity("RentHub.Domain.Entities.AssetMaintenance", b =>
+                {
+                    b.HasOne("RentHub.Domain.Entities.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Domain.Entities.Asset", "Asset")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AssetId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ClosedByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "OpenedByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RentHub.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "StartedByUserId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Asset");
+
+                    b.Navigation("Organization");
                 });
 
             modelBuilder.Entity("RentHub.Domain.Entities.Branch", b =>

@@ -10,6 +10,7 @@ using RentHub.Domain.Entities;
 using RentHub.Domain.Enums;
 using RentHub.Infrastructure.Data;
 using System.Linq.Expressions;
+using System.Data;
 
 namespace RentHub.Infrastructure.Services;
 
@@ -164,6 +165,7 @@ public class AssetService : IAssetService
 
         return await SaveAssetAsync(
             asset, request, false, cancellationToken);
+
     }
 
     // Shared create and update logic
