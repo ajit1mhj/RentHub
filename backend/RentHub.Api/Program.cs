@@ -59,7 +59,8 @@ builder.Services.AddScoped<IReservationService,ReservationService>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<IDepositService, DepositService>();
-builder.Services.AddScoped<InvoicePdfService,InvoicePdfService>();
+builder.Services.AddScoped<IInvoicePdfService,InvoicePdfService>();
+
 // JWT Configuration
 
 var jwtKey = builder.Configuration["Jwt:Key"]

@@ -24,7 +24,11 @@ public class InvoicesController : ControllerBase
         _invoiceService = invoiceService;
         _invoicePdfService = invoicePdfService;
     }
+
+    // ==========================================
+    // CREATE INVOICE
     // POST: api/invoices
+    // ==========================================
 
     [HttpPost]
     public async Task<IActionResult> Create(
@@ -80,7 +84,27 @@ public class InvoicesController : ControllerBase
         };
     }
 
+    // ==========================================
+    // GET ALL INVOICES
+    // GET: api/invoices
+    // ==========================================
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] InvoiceQueryDto query,
+        CancellationToken cancellationToken)
+    {
+        var result = await _invoiceService.GetAllAsync(
+            query,
+            cancellationToken);
+
+        return Ok(result);
+    }
+
+    // ==========================================
+    // GET INVOICE BY ID
     // GET: api/invoices/{id}
+    // ==========================================
 
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(
@@ -101,7 +125,65 @@ public class InvoicesController : ControllerBase
 
         return Ok(invoice);
     }
+
+    // ==========================================
+    // GET INVOICE BALANCE
+    // GET: api/invoices/{id}/balance
+    // ==========================================
+
+    [HttpGet("{id:guid}/balance")]
+    public async Task<IActionResult> GetBalance(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _invoiceService.GetBalanceAsync(
+            id,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return NotFound(new
+            {
+                message = "Invoice not found."
+            });
+        }
+
+        return Ok(result);
+    }
+
+    // ==========================================
+    // GET PAYMENT HISTORY
+    // GET: api/invoices/{id}/payments
+    // ==========================================
+
+    [HttpGet("{id:guid}/payments")]
+    public async Task<IActionResult> GetPayments(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _invoiceService.GetPaymentsAsync(
+            id,
+            page,
+            pageSize,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return NotFound(new
+            {
+                message = "Invoice not found."
+            });
+        }
+
+        return Ok(result);
+    }
+
+    // ==========================================
+    // DOWNLOAD INVOICE PDF
     // GET: api/invoices/{id}/pdf
+    // ==========================================
 
     [HttpGet("{id:guid}/pdf")]
     [ResponseCache(
