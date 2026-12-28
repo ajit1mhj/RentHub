@@ -62,6 +62,9 @@ builder.Services.AddScoped<IDepositService, DepositService>();
 builder.Services.AddScoped<IInvoicePdfService,InvoicePdfService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IMaintenanceService,MaintenanceService>();
+builder.Services.AddScoped<IEmployeeService,EmployeeService>();
+
+
 // JWT Configuration
 
 var jwtKey = builder.Configuration["Jwt:Key"]
@@ -113,6 +116,88 @@ builder.Services.AddAuthentication(
 
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
+
+        var existingValidation = options.Events.OnTokenValidated;
+
+        options.Events.OnTokenValidated = async context =>
+        {
+            // Preserve existing custom validation
+
+            await existingValidation(context);
+
+            if (context.Result is { Succeeded: false })
+                return;
+
+            var principal = context.Principal;
+
+            // Validate user and organization claims
+
+            if (!Guid.TryParse(
+                    principal?.FindFirst("sub")?.Value,
+                    out var userId) ||
+                !Guid.TryParse(
+                    principal?.FindFirst("organizationId")?.Value,
+                    out var organizationId) ||
+                userId == Guid.Empty ||
+                organizationId == Guid.Empty)
+            {
+                context.Fail("Invalid token.");
+                return;
+            }
+
+            var dbContext = context.HttpContext.RequestServices
+                .GetRequiredService<RentHubDbContext>();
+
+            var cancellationToken =
+                context.HttpContext.RequestAborted;
+
+            // Verify user and organization are active
+
+            var isActive = await dbContext.Users.AnyAsync(
+                x => x.Id == userId &&
+                     x.OrganizationId == organizationId &&
+                     x.IsActive &&
+                     dbContext.Organizations.Any(o =>
+                         o.Id == organizationId && o.IsActive),
+                cancellationToken);
+
+            if (!isActive)
+            {
+                context.Fail("Account is unavailable.");
+                return;
+            }
+
+            // Retrieve current database roles
+
+            var currentRoles = await
+                (
+                    from userRole in dbContext.UserRoles
+                    join role in dbContext.Roles
+                        on userRole.RoleId equals role.Id
+                    where userRole.UserId == userId &&
+                          role.Name != null
+                    select role.Name!
+                )
+                .ToListAsync(cancellationToken);
+
+            // Retrieve JWT roles
+
+            var tokenRoles = principal!
+                .FindAll("role")
+                .Select(x => x.Value);
+
+            // Compare current roles and token roles
+
+            var roleSet = new HashSet<string>(
+                currentRoles,
+                StringComparer.Ordinal);
+
+            if (!roleSet.SetEquals(tokenRoles))
+            {
+                context.Fail(
+                    "Permissions changed. Please log in again.");
+            }
+        };
 
         // Validate current user and tenant membership
         options.Events = new JwtBearerEvents

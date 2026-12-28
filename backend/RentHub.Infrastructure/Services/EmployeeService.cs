@@ -1,0 +1,776 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Data;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using RentHub.Application.Common;
+using RentHub.Application.DTOs.Employees;
+using RentHub.Application.Interfaces;
+using RentHub.Infrastructure.Data;
+using RentHub.Infrastructure.Identity;
+
+namespace RentHub.Infrastructure.Services;
+
+public class EmployeeService : IEmployeeService
+{
+    private readonly RentHubDbContext _context;
+    private readonly ICurrentTenant _currentTenant;
+    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly RoleManager<IdentityRole<Guid>> _roleManager;
+
+    private static readonly string[] AllowedEmployeeRoles =
+    {
+        AppRoles.Manager,
+        AppRoles.Staff,
+        AppRoles.Accountant
+    };
+
+    public EmployeeService(
+        RentHubDbContext context,
+        ICurrentTenant currentTenant,
+        UserManager<ApplicationUser> userManager,
+        RoleManager<IdentityRole<Guid>> roleManager)
+    {
+        _context = context;
+        _currentTenant = currentTenant;
+        _userManager = userManager;
+        _roleManager = roleManager;
+    }
+
+    // ==========================================
+    // CREATE EMPLOYEE
+    // ==========================================
+
+    public async Task<EmployeeResult> CreateAsync(
+        CreateEmployeeDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        // Validate tenant and employee context
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        // Validate full name
+
+        if (string.IsNullOrWhiteSpace(request.FullName) ||
+            request.FullName.Length > 150)
+        {
+            return InvalidRequest(
+                "A valid full name is required.");
+        }
+
+        // Validate email
+
+        if (string.IsNullOrWhiteSpace(request.Email) ||
+            request.Email.Length > 256)
+        {
+            return InvalidRequest(
+                "A valid email is required.");
+        }
+
+        // Validate password length
+
+        if (string.IsNullOrEmpty(request.Password) ||
+            request.Password.Length > 128)
+        {
+            return InvalidRequest(
+                "Invalid password.");
+        }
+
+        // Validate requested role
+
+        var role = AllowedEmployeeRoles
+            .FirstOrDefault(x =>
+                string.Equals(
+                    x,
+                    request.Role?.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
+
+        if (role == null)
+        {
+            return InvalidRequest(
+                "Employee role must be Manager, Staff or Accountant.");
+        }
+
+        var email = request.Email.Trim();
+
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Verify current user is still an active owner
+
+            var authorizationError =
+                await ValidateOwnerAsync(
+                    organizationId.Value,
+                    userId.Value,
+                    cancellationToken);
+
+            if (authorizationError.HasValue)
+            {
+                return new EmployeeResult(
+                    authorizationError.Value);
+            }
+
+            // Prevent duplicate accounts
+
+            var existingUser =
+                await _userManager.FindByEmailAsync(email);
+
+            if (existingUser != null)
+            {
+                return DuplicateAccount();
+            }
+
+            // Verify role exists
+
+            if (!await _roleManager.RoleExistsAsync(role))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.RoleUnavailable,
+                    Message:
+                        "Employee role configuration is unavailable.");
+            }
+
+            // Create employee account
+
+            var employee = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+
+                OrganizationId = organizationId.Value,
+
+                FullName = request.FullName.Trim(),
+
+                Email = email,
+
+                UserName = email,
+
+                IsActive = true,
+
+                EmailConfirmed = false
+            };
+
+            // ASP.NET Core Identity validates and hashes
+            // the supplied password
+
+            var createResult =
+                await _userManager.CreateAsync(
+                    employee,
+                    request.Password);
+
+            if (!createResult.Succeeded)
+            {
+                if (createResult.Errors.Any(x =>
+                    x.Code == "DuplicateEmail" ||
+                    x.Code == "DuplicateUserName"))
+                {
+                    return DuplicateAccount();
+                }
+
+                return new EmployeeResult(
+                    EmployeeOperationStatus.InvalidRequest,
+
+                    Message:
+                        "Employee account could not be created.",
+
+                    Errors: createResult.Errors
+                        .Select(x => x.Description)
+                        .ToArray());
+            }
+
+            // Assign employee role
+
+            var roleResult =
+                await _userManager.AddToRoleAsync(
+                    employee,
+                    role);
+
+            if (!roleResult.Succeeded)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.RoleUnavailable,
+                    Message:
+                        "Employee role could not be assigned.");
+            }
+
+            // Commit account and role together
+
+            var result = MapToDto(
+                employee,
+                new[] { role });
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return new EmployeeResult(
+                EmployeeOperationStatus.Success,
+                result);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return EmployeeConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 2601 or 2627 })
+        {
+            return DuplicateAccount();
+        }
+        catch (SqlException ex)
+            when (ex.Number is 2601 or 2627)
+        {
+            return DuplicateAccount();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 1205 })
+        {
+            return EmployeeConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number == 1205)
+        {
+            return EmployeeConflict();
+        }
+    }
+
+    // ==========================================
+    // GET EMPLOYEE BY ID
+    // ==========================================
+
+    public async Task<EmployeeResult> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        var authorizationError =
+            await ValidateOwnerAsync(
+                organizationId.Value,
+                userId.Value,
+                cancellationToken);
+
+        if (authorizationError.HasValue)
+        {
+            return new EmployeeResult(
+                authorizationError.Value);
+        }
+
+        // Retrieve employee from current organization
+
+        var employee = await _context.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.Id == id &&
+                     x.OrganizationId == organizationId.Value,
+                cancellationToken);
+
+        if (employee == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.NotFound);
+        }
+
+        // Retrieve employee roles
+
+        var roles =
+            await _userManager.GetRolesAsync(employee);
+
+        return new EmployeeResult(
+            EmployeeOperationStatus.Success,
+            MapToDto(employee, roles.ToArray()));
+    }
+
+
+    // VALIDATE CURRENT OWNER
+   
+
+    private async Task<EmployeeOperationStatus?> ValidateOwnerAsync(
+        Guid organizationId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        // Verify active organization
+
+        var organizationActive =
+            await _context.Organizations.AnyAsync(
+                x => x.Id == organizationId &&
+                     x.IsActive,
+                cancellationToken);
+
+        if (!organizationActive)
+        {
+            return EmployeeOperationStatus.Forbidden;
+        }
+
+        // Verify current user belongs to organization
+
+        var owner = await _context.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.Id == userId &&
+                     x.OrganizationId == organizationId &&
+                     x.IsActive,
+                cancellationToken);
+
+        if (owner == null)
+        {
+            return EmployeeOperationStatus.Unauthorized;
+        }
+
+        // Verify actual role membership in database
+
+        if (!await _userManager.IsInRoleAsync(
+            owner,
+            AppRoles.Owner))
+        {
+            return EmployeeOperationStatus.Forbidden;
+        }
+
+        return null;
+    }
+
+
+    // MAP EMPLOYEE TO DTO
+
+
+    private static EmployeeDto MapToDto(
+        ApplicationUser employee,
+        IReadOnlyList<string> roles)
+    {
+        return new EmployeeDto(
+            employee.Id,
+            employee.OrganizationId,
+            employee.FullName,
+            employee.Email ?? string.Empty,
+            employee.IsActive,
+            roles,
+            employee.CreatedAtUtc
+        );
+    }
+
+
+    // INVALID REQUEST
+
+
+    private static EmployeeResult InvalidRequest(
+        string message)
+    {
+        return new EmployeeResult(
+            EmployeeOperationStatus.InvalidRequest,
+            Message: message);
+    }
+
+    // DUPLICATE ACCOUNT
+  
+
+    private static EmployeeResult DuplicateAccount()
+    {
+        return new EmployeeResult(
+            EmployeeOperationStatus.DuplicateAccount,
+            Message:
+                "Account could not be created with the supplied email.");
+    }
+
+    
+    // CONFLICT
+   
+
+    private static EmployeeResult EmployeeConflict()
+    {
+        return new EmployeeResult(
+            EmployeeOperationStatus.Conflict,
+            Message:
+                "Employee operation conflict. Refresh and try again.");
+    }
+    // GET ALL EMPLOYEES
+
+    public async Task<EmployeeListResult> GetAllAsync(
+        EmployeeQueryDto query,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeListResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        // Verify current owner permissions
+
+        var accessError = await ValidateOwnerAsync(
+            organizationId.Value,
+            userId.Value,
+            cancellationToken);
+
+        if (accessError != null)
+        {
+            return new EmployeeListResult(
+                accessError.Value);
+        }
+
+        // Retrieve employees from current organization
+
+        var employees = _context.Users
+            .AsNoTracking()
+            .Where(x =>
+                x.OrganizationId == organizationId.Value);
+
+        // Search by name or email
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var search = query.Search.Trim();
+
+            employees = employees.Where(x =>
+                x.FullName.Contains(search) ||
+                (x.Email != null &&
+                 x.Email.Contains(search)));
+        }
+
+        // Filter by active status
+
+        if (query.IsActive.HasValue)
+        {
+            employees = employees.Where(x =>
+                x.IsActive == query.IsActive.Value);
+        }
+
+        // Filter by role
+
+        if (!string.IsNullOrWhiteSpace(query.Role))
+        {
+            var allowedRoles = new[]
+            {
+            AppRoles.Owner,
+            AppRoles.Manager,
+            AppRoles.Staff,
+            AppRoles.Accountant
+        };
+
+            var selectedRole = allowedRoles.FirstOrDefault(
+                x => string.Equals(
+                    x,
+                    query.Role.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (selectedRole == null)
+            {
+                return new EmployeeListResult(
+                    EmployeeOperationStatus.InvalidRequest,
+                    Message: "Invalid employee role.");
+            }
+
+            var roleUserIds =
+                from userRole in _context.UserRoles
+                join role in _context.Roles
+                    on userRole.RoleId equals role.Id
+                where role.Name == selectedRole
+                select userRole.UserId;
+
+            employees = employees.Where(x =>
+                roleUserIds.Contains(x.Id));
+        }
+
+        // Pagination
+
+        var page = Math.Max(query.Page, 1);
+
+        var pageSize = Math.Clamp(
+            query.PageSize, 1, 100);
+
+        var totalCount = await employees.CountAsync(
+            cancellationToken);
+
+        var offset = (long)(page - 1) * pageSize;
+
+        // Return empty result when page does not exist
+
+        if (offset >= totalCount)
+        {
+            return new EmployeeListResult(
+                EmployeeOperationStatus.Success,
+                new PagedResult<EmployeeDto>(
+                    Array.Empty<EmployeeDto>(),
+                    page,
+                    pageSize,
+                    totalCount));
+        }
+
+        // Retrieve paginated employee information
+
+        var users = await employees
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .ThenBy(x => x.Id)
+            .Skip((int)offset)
+            .Take(pageSize)
+            .Select(x => new
+            {
+                x.Id,
+                x.OrganizationId,
+                x.FullName,
+                x.Email,
+                x.IsActive,
+                x.CreatedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+
+        var employeeIds = users
+            .Select(x => x.Id)
+            .ToArray();
+
+        // Retrieve roles for all paginated employees
+
+        var employeeRoles = await
+            (
+                from userRole in _context.UserRoles
+                join role in _context.Roles
+                    on userRole.RoleId equals role.Id
+                where employeeIds.Contains(userRole.UserId)
+                    && role.Name != null
+                select new
+                {
+                    userRole.UserId,
+                    Role = role.Name!
+                }
+            )
+            .ToListAsync(cancellationToken);
+
+        var rolesLookup = employeeRoles.ToLookup(
+            x => x.UserId,
+            x => x.Role);
+
+        // Map to DTO
+
+        var items = users.Select(x =>
+            new EmployeeDto(
+                x.Id,
+                x.OrganizationId,
+                x.FullName,
+                x.Email ?? string.Empty,
+                x.IsActive,
+                rolesLookup[x.Id].OrderBy(r => r).ToArray(),
+                x.CreatedAtUtc
+            ))
+            .ToList();
+
+        return new EmployeeListResult(
+            EmployeeOperationStatus.Success,
+            new PagedResult<EmployeeDto>(
+                items,
+                page,
+                pageSize,
+                totalCount));
+    }
+
+    // UPDATE EMPLOYEE ROLE
+
+    public async Task<EmployeeResult> UpdateRoleAsync(
+        Guid id,
+        UpdateEmployeeRoleDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        // Validate tenant context
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        // Prevent changing own role
+
+        if (id == userId.Value)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Forbidden,
+                Message: "You cannot change your own role.");
+        }
+
+        // Validate requested role
+
+        var selectedRole = AllowedEmployeeRoles
+            .FirstOrDefault(x =>
+                string.Equals(
+                    x,
+                    request.Role?.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
+
+        if (selectedRole == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.InvalidRequest,
+                Message: "Invalid employee role.");
+        }
+
+        try
+        {
+            // Start transaction
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Verify owner permissions
+
+            var accessError = await ValidateOwnerAsync(
+                organizationId.Value,
+                userId.Value,
+                cancellationToken);
+
+            if (accessError != null)
+            {
+                return new EmployeeResult(
+                    accessError.Value);
+            }
+
+            // Retrieve employee
+
+            var employee = await _context.Users
+                .FirstOrDefaultAsync(
+                    x => x.Id == id &&
+                         x.OrganizationId == organizationId.Value,
+                    cancellationToken);
+
+            if (employee == null)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.NotFound);
+            }
+
+            // Retrieve existing roles
+
+            var currentRoles =
+                await _userManager.GetRolesAsync(employee);
+
+            // Protect organization owner
+
+            if (currentRoles.Contains(
+                AppRoles.Owner,
+                StringComparer.OrdinalIgnoreCase))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Forbidden,
+                    Message: "The owner role cannot be modified.");
+            }
+
+            // Verify requested role exists
+
+            if (!await _roleManager.RoleExistsAsync(
+                selectedRole))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.RoleUnavailable,
+                    Message: "The requested role is unavailable.");
+            }
+
+            // Employee already has the requested role
+
+            if (currentRoles.Count == 1 &&
+                currentRoles.Contains(
+                    selectedRole,
+                    StringComparer.OrdinalIgnoreCase))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Success,
+                    MapToDto(employee, currentRoles.ToArray()));
+            }
+
+            // Identify roles that must be removed
+
+            var rolesToRemove = currentRoles
+                .Where(x => !string.Equals(
+                    x,
+                    selectedRole,
+                    StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            // Remove previous roles
+
+            if (rolesToRemove.Length > 0)
+            {
+                var removeResult =
+                    await _userManager.RemoveFromRolesAsync(
+                        employee,
+                        rolesToRemove);
+
+                if (!removeResult.Succeeded)
+                {
+                    return new EmployeeResult(
+                        EmployeeOperationStatus.Conflict,
+                        Message: "Previous roles could not be removed.");
+                }
+            }
+
+            // Assign new role
+
+            if (!currentRoles.Contains(
+                selectedRole,
+                StringComparer.OrdinalIgnoreCase))
+            {
+                var addResult =
+                    await _userManager.AddToRoleAsync(
+                        employee,
+                        selectedRole);
+
+                if (!addResult.Succeeded)
+                {
+                    return new EmployeeResult(
+                        EmployeeOperationStatus.Conflict,
+                        Message: "The new role could not be assigned.");
+                }
+            }
+
+            // Commit all changes
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return new EmployeeResult(
+                EmployeeOperationStatus.Success,
+                MapToDto(
+                    employee,
+                    new[] { selectedRole }));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return EmployeeConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 2601 or 2627 or 1205 })
+        {
+            return EmployeeConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number is 2601 or 2627 or 1205)
+        {
+            return EmployeeConflict();
+        }
+    }
+}
