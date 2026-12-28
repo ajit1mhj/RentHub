@@ -318,6 +318,9 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool?>("PassedInspection")
+                        .HasColumnType("bit");
+
                     b.Property<int>("PreviousAssetStatus")
                         .HasColumnType("int");
 
@@ -386,7 +389,7 @@ namespace RentHub.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_Maintenance_PreviousAssetStatus", "[PreviousAssetStatus] IN (1, 2, 4)");
 
-                            t.HasCheckConstraint("CK_Maintenance_Result", "(\n    [Status] = 3 AND\n    [ActualCost] IS NOT NULL AND\n    [ActualCost] >= 0 AND\n    [ResultCondition] IS NOT NULL AND\n    [ResultCondition] IN (1, 2, 3, 4)\n)\nOR\n(\n    [Status] <> 3 AND\n    [ActualCost] IS NULL AND\n    [ResultCondition] IS NULL\n)");
+                            t.HasCheckConstraint("CK_Maintenance_Result", "       (\n      [Status] = 3 AND\n     [ActualCost] IS NOT NULL AND\n      [ActualCost] >= 0 AND\n       [ResultCondition] IS NOT NULL AND\n     [ResultCondition] IN (1, 2, 3, 4) AND\n       [PassedInspection] IS NOT NULL AND\n        (\n           [PassedInspection] = 0 OR\n      [ResultCondition] IN (1, 2, 3)\n         )\n       )\n               OR\n          (\n         [Status] <> 3 AND\n         [ActualCost] IS NULL AND\n            [ResultCondition] IS NULL AND\n            [PassedInspection] IS NULL\n)");
 
                             t.HasCheckConstraint("CK_Maintenance_StartInformation", "(\n    [StartedAtUtc] IS NULL AND\n    [StartedByUserId] IS NULL\n)\nOR\n(\n    [StartedAtUtc] IS NOT NULL AND\n    [StartedByUserId] IS NOT NULL AND\n    [StartedAtUtc] >= [CreatedAtUtc]\n)");
 

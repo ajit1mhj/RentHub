@@ -104,4 +104,131 @@ public class MaintenanceController : ControllerBase
 
         return Ok(maintenance);
     }
+
+    [HttpPatch("{id:guid}/start")]
+    [Authorize(Roles =
+    AppRoles.Owner + "," +
+    AppRoles.Manager)]
+    public async Task<IActionResult> Start(
+    Guid id,
+    CancellationToken cancellationToken)
+    {
+        var result = await _maintenanceService.StartAsync(
+            id,
+            cancellationToken);
+
+        return HandleTransitionResult(result);
+    }
+
+    [HttpPatch("{id:guid}/complete")]
+    [Authorize(Roles =
+    AppRoles.Owner + "," +
+    AppRoles.Manager)]
+    public async Task<IActionResult> Complete(
+    Guid id,
+    CompleteMaintenanceDto request,
+    CancellationToken cancellationToken)
+    {
+        var result = await _maintenanceService.CompleteAsync(
+            id,
+            request,
+            cancellationToken);
+
+        return HandleTransitionResult(result);
+    }
+
+    [HttpPatch("{id:guid}/cancel")]
+    [Authorize(Roles =
+    AppRoles.Owner + "," +
+    AppRoles.Manager)]
+    public async Task<IActionResult> Cancel(
+    Guid id,
+    CancelMaintenanceDto request,
+    CancellationToken cancellationToken)
+    {
+        var result = await _maintenanceService.CancelAsync(
+            id,
+            request,
+            cancellationToken);
+
+        return HandleTransitionResult(result);
+    }
+
+    private IActionResult HandleTransitionResult(
+    MaintenanceResult result)
+    {
+        return result.Status switch
+        {
+            MaintenanceOperationStatus.Success =>
+                Ok(result.Maintenance),
+
+            MaintenanceOperationStatus.NotFound =>
+                NotFound(new
+                {
+                    message = "Maintenance record not found."
+                }),
+
+            MaintenanceOperationStatus.InvalidRequest =>
+                BadRequest(new
+                {
+                    message = result.Message
+                }),
+
+            MaintenanceOperationStatus.InvalidStatus or
+            MaintenanceOperationStatus.AssetUnavailable or
+            MaintenanceOperationStatus.Conflict =>
+                Conflict(new
+                {
+                    message = result.Message
+                }),
+
+            MaintenanceOperationStatus.Unauthorized =>
+                Unauthorized(),
+
+            _ => StatusCode(500)
+        };
+    }
+
+    // GET ALL MAINTENANCE RECORDS
+    // GET: api/maintenance
+
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] MaintenanceQueryDto query,
+        CancellationToken cancellationToken)
+    {
+        var result = await _maintenanceService.GetAllAsync(
+            query,
+            cancellationToken);
+
+        return Ok(result);
+    }
+
+    // GET MAINTENANCE STATISTICS
+    // GET: api/maintenance/stats
+
+    [HttpGet("stats")]
+    [Authorize(Roles =
+        AppRoles.Owner + "," +
+        AppRoles.Manager + "," +
+        AppRoles.Accountant)]
+    [ResponseCache(
+        NoStore = true,
+        Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetStats(
+        [FromQuery] MaintenanceStatsQueryDto query,
+        CancellationToken cancellationToken)
+    {
+        var result = await _maintenanceService.GetStatsAsync(
+            query,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return Unauthorized();
+        }
+
+        return Ok(result);
+    }
 }

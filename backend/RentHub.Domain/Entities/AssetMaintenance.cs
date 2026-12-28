@@ -76,4 +76,6 @@ public class AssetMaintenance : BaseEntity
 
     public Asset Asset { get; set; }
         = null!;
+
+    public bool? PassedInspection { get; set; }
 }

@@ -29,5 +29,7 @@ public record MaintenanceDto(
     Guid? StartedByUserId,
     DateTimeOffset? ClosedAtUtc,
     Guid? ClosedByUserId,
-    byte[] RowVersion
+    byte[] RowVersion,       
+    bool? PassedInspection
 );
+

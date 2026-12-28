@@ -994,24 +994,29 @@ public class RentHubDbContext
             """);
 
                 // Maintenance result validation
-
                 table.HasCheckConstraint(
-                    "CK_Maintenance_Result",
-                    """
-            (
-                [Status] = 3 AND
-                [ActualCost] IS NOT NULL AND
-                [ActualCost] >= 0 AND
-                [ResultCondition] IS NOT NULL AND
-                [ResultCondition] IN (1, 2, 3, 4)
-            )
-            OR
-            (
-                [Status] <> 3 AND
-                [ActualCost] IS NULL AND
-                [ResultCondition] IS NULL
-            )
-            """);
+                     "CK_Maintenance_Result",
+                 """
+                     (
+                    [Status] = 3 AND
+                   [ActualCost] IS NOT NULL AND
+                    [ActualCost] >= 0 AND
+                     [ResultCondition] IS NOT NULL AND
+                   [ResultCondition] IN (1, 2, 3, 4) AND
+                     [PassedInspection] IS NOT NULL AND
+                      (
+                         [PassedInspection] = 0 OR
+                    [ResultCondition] IN (1, 2, 3)
+                       )
+                     )
+                             OR
+                        (
+                       [Status] <> 3 AND
+                       [ActualCost] IS NULL AND
+                          [ResultCondition] IS NULL AND
+                          [PassedInspection] IS NULL
+              )
+              """);
             });
 
             // Tenant isolation
