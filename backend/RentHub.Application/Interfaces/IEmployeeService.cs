@@ -23,4 +23,9 @@ public interface IEmployeeService
     Guid id,
     UpdateEmployeeRoleDto request,
     CancellationToken cancellationToken = default);
+
+    Task<EmployeeResult> UpdateStatusAsync(
+    Guid id,
+    UpdateEmployeeStatusDto request,
+    CancellationToken cancellationToken = default);
 }

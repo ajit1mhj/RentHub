@@ -943,6 +943,11 @@ namespace RentHub.Infrastructure.Migrations
                     b.Property<string>("SecurityStamp")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TokenVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWID()");
+
                     b.Property<bool>("TwoFactorEnabled")
                         .HasColumnType("bit");
 

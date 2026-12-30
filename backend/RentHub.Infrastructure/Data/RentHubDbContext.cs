@@ -1024,5 +1024,10 @@ public class RentHubDbContext
             entity.HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
         });
+
+
+        modelBuilder.Entity<ApplicationUser>()
+                .Property(x => x.TokenVersion)
+                .HasDefaultValueSql("NEWID()");
     }
 }

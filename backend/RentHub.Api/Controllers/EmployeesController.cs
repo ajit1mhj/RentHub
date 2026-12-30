@@ -176,4 +176,20 @@ public class EmployeesController : ControllerBase
 
         return HandleResult(result);
     }
+
+    // PATCH: api/employees/{id}/status
+
+    [HttpPatch("{id:guid}/status")]
+    public async Task<IActionResult> UpdateStatus(
+        Guid id,
+        UpdateEmployeeStatusDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _employeeService.UpdateStatusAsync(
+            id,
+            request,
+            cancellationToken);
+
+        return HandleResult(result);
+    }
 }

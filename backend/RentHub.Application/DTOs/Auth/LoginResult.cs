@@ -9,5 +9,6 @@ public record LoginResult(
     Guid OrganizationId,
     string FullName,
     string Email,
-    string[] Roles
+    IReadOnlyList<string> Roles,
+    Guid TokenVersion
 );

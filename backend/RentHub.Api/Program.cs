@@ -8,6 +8,8 @@ using RentHub.Infrastructure.Data;
 using RentHub.Infrastructure.Identity;
 using RentHub.Infrastructure.Services;
 using RentHub.Api.Services;
+using System.Threading.RateLimiting;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -38,10 +40,24 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 })
 .AddRoles<IdentityRole<Guid>>()
 .AddSignInManager()
-.AddEntityFrameworkStores<RentHubDbContext>();
+.AddEntityFrameworkStores<RentHubDbContext>()
+.AddDefaultTokenProviders();
+
+
 QuestPDF.Settings.License =
     QuestPDF.Infrastructure.LicenseType.Community;
+
+
 // Dependency Injection
+
+builder.Services.AddDataProtection();
+
+builder.Services.Configure<DataProtectionTokenProviderOptions>(
+    options =>
+    {
+        options.TokenLifespan = TimeSpan.FromMinutes(30);
+    });
+
 builder.Services.AddHttpContextAccessor();
 
 builder.Services.AddScoped<IAuthService, AuthService>();
@@ -63,7 +79,8 @@ builder.Services.AddScoped<IInvoicePdfService,InvoicePdfService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IMaintenanceService,MaintenanceService>();
 builder.Services.AddScoped<IEmployeeService,EmployeeService>();
-
+builder.Services.AddScoped<IAccountEmailSender,MailpitEmailSender>();
+builder.Services.AddScoped<IPasswordRecoveryService,PasswordRecoveryService>();
 
 // JWT Configuration
 
@@ -121,8 +138,6 @@ builder.Services.AddAuthentication(
 
         options.Events.OnTokenValidated = async context =>
         {
-            // Preserve existing custom validation
-
             await existingValidation(context);
 
             if (context.Result is { Succeeded: false })
@@ -130,18 +145,36 @@ builder.Services.AddAuthentication(
 
             var principal = context.Principal;
 
-            // Validate user and organization claims
+            // Validate user ID
 
             if (!Guid.TryParse(
-                    principal?.FindFirst("sub")?.Value,
-                    out var userId) ||
-                !Guid.TryParse(
-                    principal?.FindFirst("organizationId")?.Value,
-                    out var organizationId) ||
-                userId == Guid.Empty ||
+                principal?.FindFirst("sub")?.Value,
+                out var userId) ||
+                userId == Guid.Empty)
+            {
+                context.Fail("Invalid token.");
+                return;
+            }
+
+            // Validate organization ID
+
+            if (!Guid.TryParse(
+                principal?.FindFirst("organizationId")?.Value,
+                out var organizationId) ||
                 organizationId == Guid.Empty)
             {
                 context.Fail("Invalid token.");
+                return;
+            }
+
+            // Validate token version
+
+            if (!Guid.TryParse(
+                principal?.FindFirst("token_version")?.Value,
+                out var tokenVersion) ||
+                tokenVersion == Guid.Empty)
+            {
+                context.Fail("Invalid token version.");
                 return;
             }
 
@@ -151,23 +184,25 @@ builder.Services.AddAuthentication(
             var cancellationToken =
                 context.HttpContext.RequestAborted;
 
-            // Verify user and organization are active
+            // Validate current account and token version
 
-            var isActive = await dbContext.Users.AnyAsync(
+            var isValid = await dbContext.Users.AnyAsync(
                 x => x.Id == userId &&
                      x.OrganizationId == organizationId &&
                      x.IsActive &&
+                     x.TokenVersion == tokenVersion &&
                      dbContext.Organizations.Any(o =>
-                         o.Id == organizationId && o.IsActive),
+                         o.Id == organizationId &&
+                         o.IsActive),
                 cancellationToken);
 
-            if (!isActive)
+            if (!isValid)
             {
-                context.Fail("Account is unavailable.");
+                context.Fail("Session is no longer valid.");
                 return;
             }
 
-            // Retrieve current database roles
+            // Retrieve current roles
 
             var currentRoles = await
                 (
@@ -186,7 +221,7 @@ builder.Services.AddAuthentication(
                 .FindAll("role")
                 .Select(x => x.Value);
 
-            // Compare current roles and token roles
+            // Compare database and token roles
 
             var roleSet = new HashSet<string>(
                 currentRoles,
@@ -194,8 +229,7 @@ builder.Services.AddAuthentication(
 
             if (!roleSet.SetEquals(tokenRoles))
             {
-                context.Fail(
-                    "Permissions changed. Please log in again.");
+                context.Fail("Permissions have changed.");
             }
         };
 
@@ -276,6 +310,26 @@ builder.Services.AddAuthentication(
         };
     });
 
+//rate limiting for account recovery requests
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode =
+        StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("AccountRecovery", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                context.Connection.RemoteIpAddress?.ToString()
+                ?? "unknown",
+            factory: _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 5,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }));
+});
 builder.Services.AddAuthorization();
 
 // CORS for Angular development
@@ -313,10 +367,14 @@ if (app.Environment.IsDevelopment())
 // Middleware pipeline
 app.UseHttpsRedirection();
 
+app.UseRouting();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseCors("AngularDev");
 }
+
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();

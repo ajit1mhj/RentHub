@@ -620,6 +620,8 @@ public class EmployeeService : IEmployeeService
                     request.Role?.Trim(),
                     StringComparison.OrdinalIgnoreCase));
 
+
+
         if (selectedRole == null)
         {
             return new EmployeeResult(
@@ -746,6 +748,20 @@ public class EmployeeService : IEmployeeService
                 }
             }
 
+            // Invalidate all previously issued access tokens
+
+            employee.TokenVersion = Guid.NewGuid();
+
+            var versionResult =
+                await _userManager.UpdateAsync(employee);
+
+            if (!versionResult.Succeeded)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Conflict,
+                    Message: "Employee token version could not be updated.");
+            }
+
             // Commit all changes
 
             await transaction.CommitAsync(
@@ -769,6 +785,154 @@ public class EmployeeService : IEmployeeService
         }
         catch (SqlException ex)
             when (ex.Number is 2601 or 2627 or 1205)
+        {
+            return EmployeeConflict();
+        }
+    }
+
+    // UPDATE EMPLOYEE STATUS
+
+    public async Task<EmployeeResult> UpdateStatusAsync(
+        Guid id,
+        UpdateEmployeeStatusDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        // Validate tenant context
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        // Validate request
+
+        if (!request.IsActive.HasValue)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.InvalidRequest,
+                Message: "Employee status is required.");
+        }
+
+        // Prevent changing own status
+
+        if (id == userId.Value)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Forbidden,
+                Message: "You cannot change your own account status.");
+        }
+
+        try
+        {
+            // Start transaction
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Validate owner permissions
+
+            var accessError = await ValidateOwnerAsync(
+                organizationId.Value,
+                userId.Value,
+                cancellationToken);
+
+            if (accessError != null)
+            {
+                return new EmployeeResult(
+                    accessError.Value);
+            }
+
+            // Retrieve employee
+
+            var employee = await _context.Users
+                .FirstOrDefaultAsync(
+                    x => x.Id == id &&
+                         x.OrganizationId == organizationId.Value,
+                    cancellationToken);
+
+            if (employee == null)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.NotFound);
+            }
+
+            // Retrieve current roles
+
+            var roles = await _userManager.GetRolesAsync(
+                employee);
+
+            // Protect organization owner
+
+            if (roles.Contains(
+                AppRoles.Owner,
+                StringComparer.OrdinalIgnoreCase))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Forbidden,
+                    Message: "Owner account status cannot be modified.");
+            }
+
+            // Already in requested status
+
+            if (employee.IsActive == request.IsActive.Value)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Success,
+                    MapToDto(employee, roles.ToArray()));
+            }
+
+            // Update employee status
+
+            employee.IsActive = request.IsActive.Value;
+
+            // Invalidate previous JWTs
+
+            employee.TokenVersion = Guid.NewGuid();
+            // Save employee using ASP.NET Core Identity
+
+            var result = await _userManager.UpdateAsync(
+                employee);
+
+            if (!result.Succeeded)
+            {
+                if (result.Errors.Any(
+                    x => x.Code == "ConcurrencyFailure"))
+                {
+                    return EmployeeConflict();
+                }
+
+                return new EmployeeResult(
+                    EmployeeOperationStatus.InvalidRequest,
+                    Message: "Employee status could not be updated.");
+            }
+
+            // Commit transaction
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return new EmployeeResult(
+                EmployeeOperationStatus.Success,
+                MapToDto(employee, roles.ToArray()));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return EmployeeConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 1205 })
+        {
+            return EmployeeConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number == 1205)
         {
             return EmployeeConflict();
         }

@@ -43,7 +43,12 @@ public class JwtTokenService
             new Claim(JwtRegisteredClaimNames.Iat,
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                     .ToString(),
-                ClaimValueTypes.Integer64)
+                ClaimValueTypes.Integer64),
+
+            new Claim(
+                    "token_version",
+                 user.TokenVersion.ToString("D"))
+
         };
 
         foreach (var role in user.Roles)

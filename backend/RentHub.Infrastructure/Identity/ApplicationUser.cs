@@ -20,4 +20,5 @@ public class ApplicationUser : IdentityUser<Guid>
 
     [ForeignKey(nameof(OrganizationId))]
     public Organization Organization { get; set; } = null!;
+    public Guid TokenVersion { get; set; } = Guid.NewGuid();
 }

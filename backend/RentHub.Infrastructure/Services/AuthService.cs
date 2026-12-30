@@ -154,7 +154,9 @@ public class AuthService : IAuthService
             user.OrganizationId,
             user.FullName,
             user.Email!,
-            roles.ToArray());
+            roles.ToArray(),
+            user.TokenVersion
+            );
     } // LoginAsync ends here
 
 } // AuthService ends here
