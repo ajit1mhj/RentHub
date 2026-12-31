@@ -81,6 +81,8 @@ builder.Services.AddScoped<IMaintenanceService,MaintenanceService>();
 builder.Services.AddScoped<IEmployeeService,EmployeeService>();
 builder.Services.AddScoped<IAccountEmailSender,MailpitEmailSender>();
 builder.Services.AddScoped<IPasswordRecoveryService,PasswordRecoveryService>();
+builder.Services.AddScoped<IAuditLogService,AuditLogService>();
+
 
 // JWT Configuration
 
