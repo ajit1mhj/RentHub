@@ -1,10 +1,12 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Hosting;
 using RentHub.Application.Common;
 using RentHub.Application.DTOs.Employees;
 using RentHub.Application.Interfaces;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace RentHub.Api.Controllers;
 
@@ -189,6 +191,68 @@ public class EmployeesController : ControllerBase
             id,
             request,
             cancellationToken);
+
+        return HandleResult(result);
+    }
+
+    // POST: api/employees/invite
+
+    [HttpPost("invite")]
+    [EnableRateLimiting("AccountRecovery")]
+    public async Task<IActionResult> Invite(
+        InviteEmployeeDto request,
+        CancellationToken cancellationToken)
+    {
+        if (!_environment.IsDevelopment())
+        {
+            return StatusCode(503);
+        }
+
+        var result = await _employeeService.InviteAsync(
+            request,
+            cancellationToken);
+
+        if (result.Status == EmployeeOperationStatus.Success)
+        {
+            return CreatedAtAction(
+                nameof(GetById),
+                new { id = result.Employee!.Id },
+                new
+                {
+                    employee = result.Employee,
+                    message = result.Message
+                });
+        }
+
+        return HandleResult(result);
+    }
+
+    // POST: api/employees/{id}/resend-invitation
+
+    [HttpPost("{id:guid}/resend-invitation")]
+    [EnableRateLimiting("AccountRecovery")]
+    public async Task<IActionResult> ResendInvitation(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        if (!_environment.IsDevelopment())
+        {
+            return StatusCode(503);
+        }
+
+        var result =
+            await _employeeService.ResendInvitationAsync(
+                id,
+                cancellationToken);
+
+        if (result.Status == EmployeeOperationStatus.Success)
+        {
+            return Ok(new
+            {
+                employee = result.Employee,
+                message = result.Message
+            });
+        }
 
         return HandleResult(result);
     }

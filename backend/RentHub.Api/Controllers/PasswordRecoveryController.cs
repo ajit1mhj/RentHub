@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using RentHub.Application.DTOs.Auth;
 using RentHub.Application.Interfaces;
+using RentHub.Application.DTOs.Employees;
 
 namespace RentHub.Api.Controllers;
 
@@ -17,13 +18,16 @@ public class PasswordRecoveryController : ControllerBase
 {
     private readonly IPasswordRecoveryService _service;
     private readonly IWebHostEnvironment _environment;
+    private readonly IEmployeeService _employeeService;
 
     public PasswordRecoveryController(
-        IPasswordRecoveryService service,
-        IWebHostEnvironment environment)
+    IPasswordRecoveryService service,
+    IWebHostEnvironment environment,
+    IEmployeeService employeeService)
     {
         _service = service;
         _environment = environment;
+        _employeeService = employeeService;
     }
 
     // POST: api/auth/forgot-password
@@ -79,6 +83,39 @@ public class PasswordRecoveryController : ControllerBase
         return Ok(new
         {
             message = "Password reset successfully."
+        });
+    }
+
+    // POST: api/auth/accept-invitation
+
+    [HttpPost("accept-invitation")]
+    public async Task<IActionResult> AcceptInvitation(
+        AcceptInvitationDto request,
+        CancellationToken cancellationToken)
+    {
+        if (!_environment.IsDevelopment())
+        {
+            return StatusCode(503);
+        }
+
+        var succeeded =
+            await _employeeService.AcceptInvitationAsync(
+                request,
+                cancellationToken);
+
+        if (!succeeded)
+        {
+            return BadRequest(new
+            {
+                message =
+                    "Invalid or expired invitation, or " +
+                    "password requirements were not met."
+            });
+        }
+
+        return Ok(new
+        {
+            message = "Invitation accepted successfully."
         });
     }
 }

@@ -10,6 +10,7 @@ using RentHub.Application.DTOs.Employees;
 using RentHub.Application.Interfaces;
 using RentHub.Infrastructure.Data;
 using RentHub.Infrastructure.Identity;
+using Microsoft.Extensions.Logging;
 
 namespace RentHub.Infrastructure.Services;
 
@@ -19,7 +20,8 @@ public class EmployeeService : IEmployeeService
     private readonly ICurrentTenant _currentTenant;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly RoleManager<IdentityRole<Guid>> _roleManager;
-
+    private readonly IAccountEmailSender _emailSender;
+    private readonly ILogger<EmployeeService> _logger;
     private static readonly string[] AllowedEmployeeRoles =
     {
         AppRoles.Manager,
@@ -37,6 +39,22 @@ public class EmployeeService : IEmployeeService
         _currentTenant = currentTenant;
         _userManager = userManager;
         _roleManager = roleManager;
+    }
+
+    public EmployeeService(
+    RentHubDbContext context,
+    ICurrentTenant currentTenant,
+    UserManager<ApplicationUser> userManager,
+    RoleManager<IdentityRole<Guid>> roleManager,
+    IAccountEmailSender emailSender,
+    ILogger<EmployeeService> logger)
+    {
+        _context = context;
+        _currentTenant = currentTenant;
+        _userManager = userManager;
+        _roleManager = roleManager;
+        _emailSender = emailSender;
+        _logger = logger;
     }
 
     // ==========================================
@@ -364,7 +382,8 @@ public class EmployeeService : IEmployeeService
             employee.Email ?? string.Empty,
             employee.IsActive,
             roles,
-            employee.CreatedAtUtc
+            employee.CreatedAtUtc,
+            employee.IsInvitationPending
         );
     }
 
@@ -532,7 +551,8 @@ public class EmployeeService : IEmployeeService
                 x.FullName,
                 x.Email,
                 x.IsActive,
-                x.CreatedAtUtc
+                x.CreatedAtUtc,
+                x.IsInvitationPending
             })
             .ToListAsync(cancellationToken);
 
@@ -659,6 +679,12 @@ public class EmployeeService : IEmployeeService
                          x.OrganizationId == organizationId.Value,
                     cancellationToken);
 
+            if (employee.IsInvitationPending)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Conflict,
+                    Message: "Employee must accept the invitation first.");
+            }
             if (employee == null)
             {
                 return new EmployeeResult(
@@ -935,6 +961,449 @@ public class EmployeeService : IEmployeeService
             when (ex.Number == 1205)
         {
             return EmployeeConflict();
+        }
+    }
+    private static string GetInvitationPurpose(
+    ApplicationUser employee)
+    {
+        return $"RentHub.EmployeeInvitation:{employee.TokenVersion:D}";
+    }
+
+    private async Task<string> GenerateInvitationTokenAsync(
+        ApplicationUser employee)
+    {
+        return await _userManager.GenerateUserTokenAsync(
+            employee,
+            TokenOptions.DefaultProvider,
+            GetInvitationPurpose(employee));
+    }
+
+    private async Task<bool> SendInvitationAsync(
+        ApplicationUser employee,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        var body =
+            $"Hello {employee.FullName},\n\n" +
+            "You have been invited to join RentHub.\n\n" +
+            $"Invitation token:\n{token}\n\n" +
+            "Use this token to create your password " +
+            "within 30 minutes.";
+
+        try
+        {
+            await _emailSender.SendAsync(
+                employee.Email!,
+                "RentHub Employee Invitation",
+                body,
+                cancellationToken);
+
+            return true;
+        }
+        catch (Exception ex)
+            when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                "Employee invitation email delivery failed.");
+
+            return false;
+        }
+    }
+    // INVITE EMPLOYEE
+
+    public async Task<EmployeeResult> InviteAsync(
+        InviteEmployeeDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        // Validate requested role
+
+        var role = AllowedEmployeeRoles.FirstOrDefault(
+            x => string.Equals(
+                x,
+                request.Role?.Trim(),
+                StringComparison.OrdinalIgnoreCase));
+
+        if (role == null)
+        {
+            return InvalidRequest("Invalid employee role.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.FullName) ||
+            string.IsNullOrWhiteSpace(request.Email))
+        {
+            return InvalidRequest(
+                "Full name and email are required.");
+        }
+
+        var email = request.Email.Trim();
+
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Validate owner
+
+            var accessError = await ValidateOwnerAsync(
+                organizationId.Value,
+                userId.Value,
+                cancellationToken);
+
+            if (accessError != null)
+            {
+                return new EmployeeResult(
+                    accessError.Value);
+            }
+
+            // Check existing account
+
+            var existingUser =
+                await _userManager.FindByEmailAsync(email);
+
+            if (existingUser != null)
+            {
+                return DuplicateAccount();
+            }
+
+            // Validate role
+
+            if (!await _roleManager.RoleExistsAsync(role))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.RoleUnavailable,
+                    Message: "Requested role is unavailable.");
+            }
+
+            // Create employee without password
+
+            var employee = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = organizationId.Value,
+                FullName = request.FullName.Trim(),
+                Email = email,
+                UserName = email,
+                EmailConfirmed = false,
+                IsActive = false,
+                IsInvitationPending = true,
+                TokenVersion = Guid.NewGuid()
+            };
+
+            var createResult =
+                await _userManager.CreateAsync(employee);
+
+            if (!createResult.Succeeded)
+            {
+                if (createResult.Errors.Any(x =>
+                    x.Code == "DuplicateEmail" ||
+                    x.Code == "DuplicateUserName"))
+                {
+                    return DuplicateAccount();
+                }
+
+                return new EmployeeResult(
+                    EmployeeOperationStatus.InvalidRequest,
+                    Message: "Employee could not be created.");
+            }
+
+            // Assign role
+
+            var roleResult =
+                await _userManager.AddToRoleAsync(
+                    employee, role);
+
+            if (!roleResult.Succeeded)
+            {
+                return EmployeeConflict();
+            }
+
+            // Generate invitation token
+
+            var token =
+                await GenerateInvitationTokenAsync(employee);
+
+            // Commit account creation
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            // Send email after database commit
+
+            var delivered = await SendInvitationAsync(
+                employee,
+                token,
+                cancellationToken);
+
+            return new EmployeeResult(
+                EmployeeOperationStatus.Success,
+                MapToDto(employee, new[] { role }),
+                Message: delivered
+                    ? "Invitation sent successfully."
+                    : "Account created, but email delivery failed. Please resend the invitation.");
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return EmployeeConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 2601 or 2627 or 1205 })
+        {
+            return EmployeeConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number is 2601 or 2627 or 1205)
+        {
+            return EmployeeConflict();
+        }
+    }
+    // RESEND INVITATION
+
+    public async Task<EmployeeResult> ResendInvitationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var organizationId = _currentTenant.OrganizationId;
+        var userId = _currentTenant.UserId;
+
+        if (organizationId == null || userId == null)
+        {
+            return new EmployeeResult(
+                EmployeeOperationStatus.Unauthorized);
+        }
+
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            var accessError = await ValidateOwnerAsync(
+                organizationId.Value,
+                userId.Value,
+                cancellationToken);
+
+            if (accessError != null)
+            {
+                return new EmployeeResult(
+                    accessError.Value);
+            }
+
+            var employee = await _context.Users
+                .FirstOrDefaultAsync(
+                    x => x.Id == id &&
+                         x.OrganizationId == organizationId.Value,
+                    cancellationToken);
+
+            if (employee == null)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.NotFound);
+            }
+
+            if (!employee.IsInvitationPending ||
+                employee.IsActive ||
+                employee.EmailConfirmed ||
+                employee.PasswordHash != null ||
+                employee.Email == null)
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Conflict,
+                    Message: "Employee has no pending invitation.");
+            }
+
+            var roles =
+                await _userManager.GetRolesAsync(employee);
+
+            if (roles.Count != 1 ||
+                !AllowedEmployeeRoles.Contains(
+                    roles[0],
+                    StringComparer.OrdinalIgnoreCase))
+            {
+                return new EmployeeResult(
+                    EmployeeOperationStatus.Conflict,
+                    Message: "Invalid employee role.");
+            }
+
+            // Invalidate previous invitation
+
+            employee.TokenVersion = Guid.NewGuid();
+
+            var updateResult =
+                await _userManager.UpdateAsync(employee);
+
+            if (!updateResult.Succeeded)
+            {
+                return EmployeeConflict();
+            }
+
+            // Generate new token
+
+            var token =
+                await GenerateInvitationTokenAsync(employee);
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            var delivered = await SendInvitationAsync(
+                employee,
+                token,
+                cancellationToken);
+
+            return new EmployeeResult(
+                EmployeeOperationStatus.Success,
+                MapToDto(employee, roles.ToArray()),
+                Message: delivered
+                    ? "Invitation resent successfully."
+                    : "Email delivery failed. Please try again.");
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return EmployeeConflict();
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 1205 })
+        {
+            return EmployeeConflict();
+        }
+        catch (SqlException ex)
+            when (ex.Number == 1205)
+        {
+            return EmployeeConflict();
+        }
+    }
+    // ACCEPT EMPLOYEE INVITATION
+
+    public async Task<bool> AcceptInvitationAsync(
+        AcceptInvitationDto request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken);
+
+            // Find employee
+
+            var employee =
+                await _userManager.FindByEmailAsync(
+                    request.Email.Trim());
+
+            if (employee == null ||
+                !employee.IsInvitationPending ||
+                employee.IsActive ||
+                employee.EmailConfirmed ||
+                employee.PasswordHash != null)
+            {
+                return false;
+            }
+
+            // Verify organization
+
+            var organizationActive =
+                await _context.Organizations.AnyAsync(
+                    x => x.Id == employee.OrganizationId &&
+                         x.IsActive,
+                    cancellationToken);
+
+            if (!organizationActive)
+            {
+                return false;
+            }
+
+            // Validate assigned role
+
+            var roles =
+                await _userManager.GetRolesAsync(employee);
+
+            if (roles.Count != 1 ||
+                !AllowedEmployeeRoles.Contains(
+                    roles[0],
+                    StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Validate invitation token
+
+            var validToken =
+                await _userManager.VerifyUserTokenAsync(
+                    employee,
+                    TokenOptions.DefaultProvider,
+                    GetInvitationPurpose(employee),
+                    request.Token);
+
+            if (!validToken)
+            {
+                return false;
+            }
+
+            // Set employee password
+
+            var passwordResult =
+                await _userManager.AddPasswordAsync(
+                    employee,
+                    request.Password);
+
+            if (!passwordResult.Succeeded)
+            {
+                return false;
+            }
+
+            // Activate employee
+
+            employee.EmailConfirmed = true;
+            employee.IsActive = true;
+            employee.IsInvitationPending = false;
+
+            // Invalidate invitation token
+
+            employee.TokenVersion = Guid.NewGuid();
+
+            var updateResult =
+                await _userManager.UpdateAsync(employee);
+
+            if (!updateResult.Succeeded)
+            {
+                return false;
+            }
+
+            // Commit all changes
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is SqlException
+            { Number: 1205 })
+        {
+            return false;
+        }
+        catch (SqlException ex)
+            when (ex.Number == 1205)
+        {
+            return false;
         }
     }
 }

@@ -188,6 +188,7 @@ builder.Services.AddAuthentication(
 
             var isValid = await dbContext.Users.AnyAsync(
                 x => x.Id == userId &&
+                     !x.IsInvitationPending &&
                      x.OrganizationId == organizationId &&
                      x.IsActive &&
                      x.TokenVersion == tokenVersion &&

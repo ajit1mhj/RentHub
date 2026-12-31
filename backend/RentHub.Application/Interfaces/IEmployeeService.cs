@@ -28,4 +28,15 @@ public interface IEmployeeService
     Guid id,
     UpdateEmployeeStatusDto request,
     CancellationToken cancellationToken = default);
+    Task<EmployeeResult> InviteAsync(
+    InviteEmployeeDto request,
+    CancellationToken cancellationToken = default);
+
+    Task<EmployeeResult> ResendInvitationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> AcceptInvitationAsync(
+        AcceptInvitationDto request,
+        CancellationToken cancellationToken = default);
 }

@@ -121,8 +121,9 @@ public class AuthService : IAuthService
             request.Email.Trim());
 
         if (user == null ||
-            !user.IsActive ||
-            user.TwoFactorEnabled)
+      !user.IsActive ||
+      user.IsInvitationPending ||
+      user.TwoFactorEnabled)
         {
             return null;
         }

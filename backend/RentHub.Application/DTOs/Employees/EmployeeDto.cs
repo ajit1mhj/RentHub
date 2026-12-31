@@ -10,5 +10,6 @@ public record EmployeeDto(
     string Email,
     bool IsActive,
     IReadOnlyList<string> Roles,
-    DateTimeOffset CreatedAtUtc
+    DateTimeOffset CreatedAtUtc,
+    bool IsInvitationPending = false
 );
