@@ -7,8 +7,7 @@ using RentHub.Application.Interfaces;
 
 namespace RentHub.Infrastructure.Data;
 
-public class RentHubDbContext
-    : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>
+public partial class RentHubDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>
 {
     private readonly ICurrentTenant _currentTenant;
 
@@ -60,6 +59,7 @@ public class RentHubDbContext
 
     public DbSet<AssetMaintenance> MaintenanceRecords
     => Set<AssetMaintenance>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -1029,5 +1029,63 @@ public class RentHubDbContext
         modelBuilder.Entity<ApplicationUser>()
                 .Property(x => x.TokenVersion)
                 .HasDefaultValueSql("NEWID()");
+
+        // AUDIT LOG CONFIGURATION
+
+        modelBuilder.Entity<AuditLog>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.EntityType)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(x => x.ChangedProperties)
+                .HasMaxLength(4000);
+
+            entity.Property(x => x.PreviousStatus)
+                .HasMaxLength(50);
+
+            entity.Property(x => x.NewStatus)
+                .HasMaxLength(50);
+
+            // Index for organization activity history
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.OccurredAtUtc
+            });
+
+            // Index for individual entity history
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.EntityType,
+                x.EntityId
+            });
+
+            // Index for employee activity
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.ActorUserId,
+                x.OccurredAtUtc
+            });
+
+            // Organization relationship
+
+            entity.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Tenant isolation
+
+            entity.HasQueryFilter(x =>
+                x.OrganizationId == CurrentOrganizationId);
+        });
     }
 }
