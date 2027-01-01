@@ -42,7 +42,96 @@ public class AuditLogService : IAuditLogService
             .AsNoTracking()
             .Where(x =>
                 x.OrganizationId == organizationId.Value);
+        // ASSET ACTIVITY TIMELINE
 
+        if (query.TimelineAssetId.HasValue)
+        {
+            var assetId = query.TimelineAssetId.Value;
+
+            // Find reservations associated with the asset
+
+            var reservationIds = _context.ReservationItems
+                .AsNoTracking()
+                .Where(x =>
+                    x.OrganizationId == organizationId.Value &&
+                    x.AssetId == assetId)
+                .Select(x => x.ReservationId)
+                .Concat(
+                    tenantLogs
+                        .Where(x =>
+                            x.RelatedAssetId == assetId &&
+                            x.RelatedReservationId.HasValue)
+                        .Select(x =>
+                            x.RelatedReservationId!.Value));
+
+            tenantLogs = tenantLogs.Where(x =>
+
+                // Directly related activities
+
+                x.RelatedAssetId == assetId ||
+
+                // Original asset audit records
+
+                (x.EntityType == "Asset" &&
+                 x.EntityId == assetId) ||
+
+                // Associated reservation activities
+
+                (x.EntityType == "Reservation" &&
+                 reservationIds.Contains(x.EntityId)));
+        }
+
+        // RESERVATION ACTIVITY TIMELINE
+
+        if (query.TimelineReservationId.HasValue)
+        {
+            var reservationId =
+                query.TimelineReservationId.Value;
+
+            tenantLogs = tenantLogs.Where(x =>
+
+                x.RelatedReservationId == reservationId ||
+
+                (x.EntityType == "Reservation" &&
+                 x.EntityId == reservationId));
+        }
+
+        // CUSTOMER ACTIVITY TIMELINE
+
+        if (query.TimelineCustomerId.HasValue)
+        {
+            var customerId = query.TimelineCustomerId.Value;
+
+            // Find current and historically linked reservations
+
+            var reservationIds = _context.Reservations
+                .AsNoTracking()
+                .Where(x =>
+                    x.OrganizationId == organizationId.Value &&
+                    x.CustomerId == customerId)
+                .Select(x => x.Id)
+                .Concat(
+                    tenantLogs
+                        .Where(x =>
+                            x.RelatedCustomerId == customerId &&
+                            x.RelatedReservationId.HasValue)
+                        .Select(x =>
+                            x.RelatedReservationId!.Value));
+
+            tenantLogs = tenantLogs.Where(x =>
+
+                x.RelatedCustomerId == customerId ||
+
+                (x.EntityType == "Customer" &&
+                 x.EntityId == customerId) ||
+
+                (x.EntityType == "Reservation" &&
+                 reservationIds.Contains(x.EntityId)) ||
+
+                (x.RelatedReservationId.HasValue &&
+                 reservationIds.Contains(
+                     x.RelatedReservationId.Value)));
+        }
         // Retrieve users from current organization
 
         var tenantUsers = _context.Users
@@ -187,8 +276,11 @@ public class AuditLogService : IAuditLogService
                 x.Log.ChangedProperties,
                 x.Log.PreviousStatus,
                 x.Log.NewStatus,
-                x.Log.OccurredAtUtc
-            ))
+                x.Log.OccurredAtUtc,
+                x.Log.RelatedAssetId,
+                x.Log.RelatedReservationId,
+                x.Log.RelatedCustomerId
+))
             .ToListAsync(cancellationToken);
 
         return new PagedResult<AuditLogDto>(

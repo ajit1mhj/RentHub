@@ -27,4 +27,10 @@ public class AuditLog
 
     public DateTimeOffset OccurredAtUtc { get; set; }
         = DateTimeOffset.UtcNow;
+
+    public Guid? RelatedAssetId { get; set; }
+
+    public Guid? RelatedReservationId { get; set; }
+
+    public Guid? RelatedCustomerId { get; set; }
 }

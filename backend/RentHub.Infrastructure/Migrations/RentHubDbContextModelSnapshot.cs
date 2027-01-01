@@ -437,6 +437,15 @@ namespace RentHub.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<Guid?>("RelatedAssetId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("RelatedCustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("RelatedReservationId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId", "OccurredAtUtc");
@@ -444,6 +453,12 @@ namespace RentHub.Infrastructure.Migrations
                     b.HasIndex("OrganizationId", "ActorUserId", "OccurredAtUtc");
 
                     b.HasIndex("OrganizationId", "EntityType", "EntityId");
+
+                    b.HasIndex("OrganizationId", "RelatedAssetId", "OccurredAtUtc");
+
+                    b.HasIndex("OrganizationId", "RelatedCustomerId", "OccurredAtUtc");
+
+                    b.HasIndex("OrganizationId", "RelatedReservationId", "OccurredAtUtc");
 
                     b.ToTable("AuditLogs");
                 });

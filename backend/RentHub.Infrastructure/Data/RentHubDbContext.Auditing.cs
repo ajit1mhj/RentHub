@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using RentHub.Domain.Entities;
 using RentHub.Domain.Enums;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace RentHub.Infrastructure.Data;
 
@@ -200,6 +201,46 @@ public partial class RentHubDbContext
 
                 NewStatus = newStatus,
 
+                // Related asset
+
+                RelatedAssetId = entry.Entity switch
+                {
+                    Asset => entityId,
+
+                    AssetImage or
+                    ReservationItem or
+                    AssetMaintenance =>
+                        ReadAuditGuid(entry, "AssetId"),
+
+                    _ => null
+                },
+
+                // Related reservation
+
+                RelatedReservationId = entry.Entity switch
+                {
+                    Reservation => entityId,
+
+                    ReservationItem or
+                    Invoice or
+                    PaymentTransaction =>
+                        ReadAuditGuid(entry, "ReservationId"),
+
+                    _ => null
+                },
+
+                // Related customer
+
+                RelatedCustomerId = entry.Entity switch
+                {
+                    Customer => entityId,
+
+                    Reservation =>
+                        ReadAuditGuid(entry, "CustomerId"),
+
+                    _ => null
+                },
+
                 OccurredAtUtc = now
             });
         }
@@ -312,5 +353,19 @@ public partial class RentHubDbContext
 
             OccurredAtUtc = DateTimeOffset.UtcNow
         });
+    }
+    private static Guid? ReadAuditGuid(
+    EntityEntry entry,
+    string propertyName)
+    {
+        var property = entry.Property(propertyName);
+
+        var value = entry.State == EntityState.Deleted
+            ? property.OriginalValue
+            : property.CurrentValue;
+
+        return value is Guid id && id != Guid.Empty
+            ? id
+            : null;
     }
 }

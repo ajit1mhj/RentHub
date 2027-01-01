@@ -1086,6 +1086,27 @@ public partial class RentHubDbContext : IdentityDbContext<ApplicationUser, Ident
 
             entity.HasQueryFilter(x =>
                 x.OrganizationId == CurrentOrganizationId);
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.RelatedAssetId,
+                x.OccurredAtUtc
+            });
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.RelatedReservationId,
+                x.OccurredAtUtc
+            });
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.RelatedCustomerId,
+                x.OccurredAtUtc
+            });
         });
     }
 }

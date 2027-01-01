@@ -16,5 +16,9 @@ public record AuditLogDto(
     string? ChangedProperties,
     string? PreviousStatus,
     string? NewStatus,
-    DateTimeOffset OccurredAtUtc
+    DateTimeOffset OccurredAtUtc,
+
+    Guid? RelatedAssetId = null,
+    Guid? RelatedReservationId = null,
+    Guid? RelatedCustomerId = null
 );

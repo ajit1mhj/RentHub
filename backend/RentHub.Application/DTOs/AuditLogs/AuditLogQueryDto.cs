@@ -30,7 +30,11 @@ public class AuditLogQueryDto : IValidatableObject
 
     [Range(1, 100)]
     public int PageSize { get; set; } = 20;
+    public Guid? TimelineAssetId { get; set; }
 
+    public Guid? TimelineReservationId { get; set; }
+
+    public Guid? TimelineCustomerId { get; set; }
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {
@@ -41,6 +45,19 @@ public class AuditLogQueryDto : IValidatableObject
             yield return new ValidationResult(
                 "FromUtc must be earlier than ToUtc.",
                 new[] { nameof(FromUtc), nameof(ToUtc) });
+        }
+
+        var timelineIds = new[]
+{
+    TimelineAssetId,
+    TimelineReservationId,
+    TimelineCustomerId
+};
+
+        if (timelineIds.Count(x => x.HasValue) > 1)
+        {
+            yield return new ValidationResult(
+                "Only one timeline filter can be selected.");
         }
     }
 }

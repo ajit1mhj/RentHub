@@ -40,4 +40,60 @@ public class AuditLogsController : ControllerBase
 
         return Ok(result);
     }
+
+    // GET: api/audit-logs/timeline/{entityType}/{id}
+
+    [HttpGet("timeline/{entityType}/{id:guid}")]
+    public async Task<IActionResult> GetTimeline(
+        string entityType,
+        Guid id,
+        [FromQuery] AuditLogQueryDto query,
+        CancellationToken cancellationToken)
+    {
+        if (id == Guid.Empty)
+        {
+            return BadRequest(new
+            {
+                message = "Invalid entity ID."
+            });
+        }
+
+        // Set timeline from the route
+
+        query.TimelineAssetId = null;
+        query.TimelineReservationId = null;
+        query.TimelineCustomerId = null;
+
+        switch (entityType.ToLowerInvariant())
+        {
+            case "assets":
+                query.TimelineAssetId = id;
+                break;
+
+            case "reservations":
+                query.TimelineReservationId = id;
+                break;
+
+            case "customers":
+                query.TimelineCustomerId = id;
+                break;
+
+            default:
+                return BadRequest(new
+                {
+                    message = "Invalid timeline entity type."
+                });
+        }
+
+        var result = await _auditLogService.GetAllAsync(
+            query,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return Unauthorized();
+        }
+
+        return Ok(result);
+    }
 }
