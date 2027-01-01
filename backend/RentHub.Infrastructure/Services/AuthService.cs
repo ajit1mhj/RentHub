@@ -1,10 +1,11 @@
 ﻿using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using RentHub.Application.Common;
 using RentHub.Application.DTOs.Auth;
 using RentHub.Application.Interfaces;
 using RentHub.Domain.Entities;
+using RentHub.Domain.Enums;
 using RentHub.Infrastructure.Data;
 using RentHub.Infrastructure.Identity;
 
@@ -150,6 +151,16 @@ public class AuthService : IAuthService
 
         var roles = await _userManager.GetRolesAsync(user);
 
+
+        _context.AddEmployeeSecurityAudit(
+                user.OrganizationId,
+                user.Id,
+                user.Id,
+                AuditAction.LoginAuthenticated);
+
+        await _context.SaveChangesAsync(
+            cancellationToken);
+
         return new LoginResult(
             user.Id,
             user.OrganizationId,
@@ -158,6 +169,9 @@ public class AuthService : IAuthService
             roles.ToArray(),
             user.TokenVersion
             );
+
+
     } // LoginAsync ends here
+
 
 } // AuthService ends here

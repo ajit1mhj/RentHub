@@ -44,6 +44,7 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Login(
     LoginDto request,
     [FromServices] JwtTokenService jwtTokenService,
+    [FromServices] ILogger<AuthController> logger,
     CancellationToken cancellationToken)
     {
         if (!_environment.IsDevelopment())
@@ -54,9 +55,13 @@ public class AuthController : ControllerBase
 
         if (result == null)
         {
+            logger.LogWarning(
+                "Authentication rejected. TraceId: {TraceId}",
+                HttpContext.TraceIdentifier);
+
             return Unauthorized(new
             {
-                Message = "Invalid login credentials."
+                message = "Invalid email or password."
             });
         }
 

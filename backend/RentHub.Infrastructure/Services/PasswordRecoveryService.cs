@@ -7,6 +7,7 @@ using RentHub.Application.DTOs.Auth;
 using RentHub.Application.Interfaces;
 using RentHub.Infrastructure.Data;
 using RentHub.Infrastructure.Identity;
+using RentHub.Domain.Enums;
 
 namespace RentHub.Infrastructure.Services;
 
@@ -163,6 +164,15 @@ public class PasswordRecoveryService : IPasswordRecoveryService
                 return false;
             }
 
+
+            _context.AddEmployeeSecurityAudit(
+                user.OrganizationId,
+                user.Id,
+                user.Id,
+                AuditAction.PasswordReset);
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
             // Commit password and token changes
 
             await transaction.CommitAsync(

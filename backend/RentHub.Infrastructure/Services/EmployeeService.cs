@@ -11,6 +11,8 @@ using RentHub.Application.Interfaces;
 using RentHub.Infrastructure.Data;
 using RentHub.Infrastructure.Identity;
 using Microsoft.Extensions.Logging;
+using RentHub.Domain.Enums;
+
 
 namespace RentHub.Infrastructure.Services;
 
@@ -231,10 +233,19 @@ public class EmployeeService : IEmployeeService
 
             await transaction.CommitAsync(
                 cancellationToken);
+            _context.AddEmployeeSecurityAudit(
+                        organizationId.Value,
+                        userId.Value,
+                        employee.Id,
+                        AuditAction.EmployeeCreated,
+                        newStatus: "Active");
 
+            await _context.SaveChangesAsync(
+                cancellationToken);
             return new EmployeeResult(
                 EmployeeOperationStatus.Success,
                 result);
+
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -788,6 +799,31 @@ public class EmployeeService : IEmployeeService
                     Message: "Employee token version could not be updated.");
             }
 
+            var previousRole = currentRoles.Count switch
+            {
+                0 => "None",
+
+                1 => AllowedEmployeeRoles.FirstOrDefault(
+                    x => string.Equals(
+                        x,
+                        currentRoles[0],
+                        StringComparison.OrdinalIgnoreCase))
+                    ?? "Other",
+
+                _ => "Multiple"
+            };
+
+            _context.AddEmployeeSecurityAudit(
+                organizationId.Value,
+                userId.Value,
+                employee.Id,
+                AuditAction.RoleChanged,
+                previousStatus: previousRole,
+                newStatus: selectedRole);
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
+
             // Commit all changes
 
             await transaction.CommitAsync(
@@ -1133,6 +1169,16 @@ public class EmployeeService : IEmployeeService
             var token =
                 await GenerateInvitationTokenAsync(employee);
 
+            _context.AddEmployeeSecurityAudit(
+                    organizationId.Value,
+                    userId.Value,
+                    employee.Id,
+                    AuditAction.EmployeeInvited,
+                    newStatus: "PendingInvitation");
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
+
             // Commit account creation
 
             await transaction.CommitAsync(
@@ -1253,6 +1299,15 @@ public class EmployeeService : IEmployeeService
 
             var token =
                 await GenerateInvitationTokenAsync(employee);
+
+            _context.AddEmployeeSecurityAudit(
+                organizationId.Value,
+                userId.Value,
+                employee.Id,
+                AuditAction.InvitationResent);
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
 
             await transaction.CommitAsync(
                 cancellationToken);
@@ -1382,6 +1437,17 @@ public class EmployeeService : IEmployeeService
             {
                 return false;
             }
+
+            _context.AddEmployeeSecurityAudit(
+                    employee.OrganizationId,
+                    employee.Id,
+                    employee.Id,
+                    AuditAction.InvitationAccepted,
+                    previousStatus: "PendingInvitation",
+                    newStatus: "Active");
+
+            await _context.SaveChangesAsync(
+                cancellationToken);
 
             // Commit all changes
 

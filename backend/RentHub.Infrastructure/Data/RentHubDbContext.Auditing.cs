@@ -261,4 +261,56 @@ public partial class RentHubDbContext
             throw;
         }
     }
+    public void AddEmployeeSecurityAudit(
+    Guid organizationId,
+    Guid actorUserId,
+    Guid employeeId,
+    AuditAction action,
+    string? previousStatus = null,
+    string? newStatus = null)
+    {
+        if (organizationId == Guid.Empty ||
+            actorUserId == Guid.Empty ||
+            employeeId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Invalid security audit context.");
+        }
+
+        if (action is not (
+            AuditAction.EmployeeCreated or
+            AuditAction.EmployeeInvited or
+            AuditAction.InvitationResent or
+            AuditAction.InvitationAccepted or
+            AuditAction.RoleChanged or
+            AuditAction.AccountActivated or
+            AuditAction.AccountDeactivated or
+            AuditAction.PasswordReset or
+            AuditAction.LoginAuthenticated))
+        {
+            throw new ArgumentException(
+                "Invalid security audit action.");
+        }
+
+        AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+
+            OrganizationId = organizationId,
+
+            ActorUserId = actorUserId,
+
+            EntityType = "Employee",
+
+            EntityId = employeeId,
+
+            Action = action,
+
+            PreviousStatus = previousStatus,
+
+            NewStatus = newStatus,
+
+            OccurredAtUtc = DateTimeOffset.UtcNow
+        });
+    }
 }
