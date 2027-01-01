@@ -14,6 +14,9 @@ public partial class RentHubDbContext : IdentityDbContext<ApplicationUser, Ident
     private Guid? CurrentOrganizationId =>
         _currentTenant.OrganizationId;
 
+    private Guid? CurrentUserId =>
+    _currentTenant.UserId;
+
     // Constructor
     public RentHubDbContext(
         DbContextOptions<RentHubDbContext> options,
@@ -60,6 +63,11 @@ public partial class RentHubDbContext : IdentityDbContext<ApplicationUser, Ident
     public DbSet<AssetMaintenance> MaintenanceRecords
     => Set<AssetMaintenance>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<Notification> Notifications =>
+    Set<Notification>();
+
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -1106,6 +1114,76 @@ public partial class RentHubDbContext : IdentityDbContext<ApplicationUser, Ident
                 x.OrganizationId,
                 x.RelatedCustomerId,
                 x.OccurredAtUtc
+            });
+
+            modelBuilder.Entity<Notification>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.Title)
+                    .HasMaxLength(150)
+                    .IsRequired();
+
+                entity.Property(x => x.Message)
+                    .HasMaxLength(1000)
+                    .IsRequired();
+
+                entity.Property(x => x.EntityType)
+                    .HasMaxLength(100);
+
+                entity.Property(x => x.DeduplicationKey)
+                    .HasMaxLength(160);
+
+                // Notification listing index
+
+                entity.HasIndex(x => new
+                {
+                    x.OrganizationId,
+                    x.RecipientUserId,
+                    x.CreatedAtUtc
+                });
+
+                // Unread notification index
+
+                entity.HasIndex(x => new
+                {
+                    x.OrganizationId,
+                    x.RecipientUserId,
+                    x.ReadAtUtc
+                });
+
+                // Prevent duplicate automated notifications
+
+                entity.HasIndex(x => new
+                {
+                    x.OrganizationId,
+                    x.RecipientUserId,
+                    x.DeduplicationKey
+                })
+                .IsUnique()
+                .HasFilter("[DeduplicationKey] IS NOT NULL");
+
+                // Employee relationship
+
+                entity.HasOne<ApplicationUser>()
+                    .WithMany()
+                    .HasForeignKey(x => new
+                    {
+                        x.OrganizationId,
+                        x.RecipientUserId
+                    })
+                    .HasPrincipalKey(x => new
+                    {
+                        x.OrganizationId,
+                        x.Id
+                    })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Tenant and employee isolation
+
+                entity.HasQueryFilter(x =>
+                    x.OrganizationId == CurrentOrganizationId &&
+                    x.RecipientUserId == CurrentUserId);
             });
         });
     }
