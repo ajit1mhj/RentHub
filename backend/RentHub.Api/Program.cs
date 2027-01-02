@@ -9,7 +9,7 @@ using RentHub.Infrastructure.Identity;
 using RentHub.Infrastructure.Services;
 using RentHub.Api.Services;
 using System.Threading.RateLimiting;
-
+using RentHub.Api.BackgroundServices;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -83,7 +83,8 @@ builder.Services.AddScoped<IAccountEmailSender,MailpitEmailSender>();
 builder.Services.AddScoped<IPasswordRecoveryService,PasswordRecoveryService>();
 builder.Services.AddScoped<IAuditLogService,AuditLogService>();
 builder.Services.AddScoped<INotificationService,NotificationService>();
-
+builder.Services.AddScoped<IOverdueRentalAlertService,OverdueRentalAlertService>();
+builder.Services.AddHostedService<OverdueRentalBackgroundService>();
 // JWT Configuration
 
 var jwtKey = builder.Configuration["Jwt:Key"]

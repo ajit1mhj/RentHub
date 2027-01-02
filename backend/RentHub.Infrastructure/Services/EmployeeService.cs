@@ -820,6 +820,15 @@ public class EmployeeService : IEmployeeService
                 AuditAction.RoleChanged,
                 previousStatus: previousRole,
                 newStatus: selectedRole);
+            _context.AddNotification(
+                organizationId.Value,
+                employee.Id,
+                NotificationType.EmployeeRoleChanged,
+                "Your role has changed",
+                $"Your organization role has been changed to {selectedRole}.",
+                entityType: "Employee",
+                entityId: employee.Id);
+
 
             await _context.SaveChangesAsync(
                 cancellationToken);
