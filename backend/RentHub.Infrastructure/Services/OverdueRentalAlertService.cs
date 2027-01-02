@@ -13,13 +13,21 @@ public class OverdueRentalAlertService
     : IOverdueRentalAlertService
 {
     private readonly RentHubDbContext _context;
-    private readonly ILogger<OverdueRentalAlertService> _logger;
 
-    private static readonly string[] RecipientRoles =
+    private readonly ILogger<OverdueRentalAlertService>
+        _logger;
+
+    private static readonly string[] RentalRecipientRoles =
     {
         AppRoles.Owner,
         AppRoles.Manager,
         AppRoles.Staff
+    };
+
+    private static readonly string[] MaintenanceRecipientRoles =
+    {
+        AppRoles.Owner,
+        AppRoles.Manager
     };
 
     public OverdueRentalAlertService(
@@ -30,7 +38,17 @@ public class OverdueRentalAlertService
         _logger = logger;
     }
 
-    // SCAN ALL ACTIVE ORGANIZATIONS
+    // Internal reminder model
+
+    private sealed record Reminder(
+        NotificationType Type,
+        string Title,
+        string Message,
+        string EntityType,
+        Guid EntityId,
+        string DeduplicationKey);
+
+    // SCAN ACTIVE ORGANIZATIONS
 
     public async Task<int> RunAsync(
         DateOnly today,
@@ -45,11 +63,14 @@ public class OverdueRentalAlertService
 
         var totalNotifications = 0;
 
+        var tomorrow = today.AddDays(1);
+
         foreach (var organizationId in organizationIds)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken
+                .ThrowIfCancellationRequested();
 
-            // Find overdue reservations
+            // Find upcoming and overdue returns
 
             var reservationIds =
                 await _context.Reservations
@@ -58,33 +79,246 @@ public class OverdueRentalAlertService
                     .Where(x =>
                         x.OrganizationId == organizationId &&
                         x.Status == ReservationStatus.CheckedOut &&
-                        x.EndDate < today)
+                        x.EndDate <= tomorrow)
                     .Select(x => x.Id)
                     .ToListAsync(cancellationToken);
 
             foreach (var reservationId in reservationIds)
             {
-                cancellationToken
-                    .ThrowIfCancellationRequested();
-
                 totalNotifications +=
-                    await NotifyReservationAsync(
+                    await ProcessReminderAsync(
                         organizationId,
                         reservationId,
                         today,
-                        cancellationToken);
+                        isMaintenance: false,
+                        cancellationToken: cancellationToken);
+            }
+
+            // Find due and overdue maintenance
+
+            var maintenanceIds =
+                await _context.MaintenanceRecords
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.OrganizationId == organizationId &&
+                        x.ClosedAtUtc == null &&
+                        (
+                            x.Status == MaintenanceStatus.Open ||
+                            x.Status == MaintenanceStatus.InProgress
+                        ) &&
+                        x.ExpectedCompletionDate <= today)
+                    .Select(x => x.Id)
+                    .ToListAsync(cancellationToken);
+
+            foreach (var maintenanceId in maintenanceIds)
+            {
+                totalNotifications +=
+                    await ProcessReminderAsync(
+                        organizationId,
+                        maintenanceId,
+                        today,
+                        isMaintenance: true,
+                        cancellationToken: cancellationToken);
             }
         }
 
         return totalNotifications;
     }
 
-    // GENERATE NOTIFICATIONS FOR A RESERVATION
+    // BUILD RENTAL REMINDER
 
-    private async Task<int> NotifyReservationAsync(
+    private async Task<Reminder?> BuildRentalReminderAsync(
         Guid organizationId,
         Guid reservationId,
         DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var tomorrow = today.AddDays(1);
+
+        var reservation =
+            await _context.Reservations
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(x =>
+                    x.OrganizationId == organizationId &&
+                    x.Id == reservationId &&
+                    x.Status == ReservationStatus.CheckedOut &&
+                    x.EndDate <= tomorrow)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.ReservationCode,
+                    x.EndDate
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (reservation == null)
+        {
+            return null;
+        }
+
+        // OVERDUE RENTAL
+
+        if (reservation.EndDate < today)
+        {
+            var overdueDays =
+                today.DayNumber -
+                reservation.EndDate.DayNumber;
+
+            return new Reminder(
+                NotificationType.ReservationOverdue,
+
+                "Overdue rental",
+
+                $"Reservation {reservation.ReservationCode} " +
+                $"is {overdueDays} day(s) overdue.",
+
+                "Reservation",
+
+                reservation.Id,
+
+                $"reservation-overdue:{reservation.Id:N}"
+            );
+        }
+
+        // RETURN DUE TODAY
+
+        if (reservation.EndDate == today)
+        {
+            return new Reminder(
+                NotificationType.ReservationDueToday,
+
+                "Rental return due today",
+
+                $"Reservation {reservation.ReservationCode} " +
+                "must be returned today.",
+
+                "Reservation",
+
+                reservation.Id,
+
+                $"reservation-due-today:" +
+                $"{reservation.Id:N}:" +
+                $"{reservation.EndDate:yyyyMMdd}"
+            );
+        }
+
+        // RETURN DUE TOMORROW
+
+        return new Reminder(
+            NotificationType.ReservationDueTomorrow,
+
+            "Upcoming rental return",
+
+            $"Reservation {reservation.ReservationCode} " +
+            "is due to be returned tomorrow.",
+
+            "Reservation",
+
+            reservation.Id,
+
+            $"reservation-due-tomorrow:" +
+            $"{reservation.Id:N}:" +
+            $"{reservation.EndDate:yyyyMMdd}"
+        );
+    }
+
+    // BUILD MAINTENANCE REMINDER
+
+    private async Task<Reminder?> BuildMaintenanceReminderAsync(
+        Guid organizationId,
+        Guid maintenanceId,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var maintenance =
+            await _context.MaintenanceRecords
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(x =>
+                    x.OrganizationId == organizationId &&
+                    x.Id == maintenanceId &&
+                    x.ClosedAtUtc == null &&
+                    (
+                        x.Status == MaintenanceStatus.Open ||
+                        x.Status == MaintenanceStatus.InProgress
+                    ) &&
+                    x.ExpectedCompletionDate <= today)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.MaintenanceCode,
+                    x.ExpectedCompletionDate
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (maintenance == null)
+        {
+            return null;
+        }
+
+        var expectedCompletionDate =
+            (DateOnly?)maintenance.ExpectedCompletionDate;
+
+        if (!expectedCompletionDate.HasValue)
+        {
+            return null;
+        }
+
+        var dueDate = expectedCompletionDate.Value;
+
+        // OVERDUE MAINTENANCE
+
+        if (dueDate < today)
+        {
+            var overdueDays =
+                today.DayNumber -
+                dueDate.DayNumber;
+
+            return new Reminder(
+                NotificationType.MaintenanceOverdue,
+
+                "Maintenance overdue",
+
+                $"Maintenance {maintenance.MaintenanceCode} " +
+                $"is {overdueDays} day(s) overdue.",
+
+                "AssetMaintenance",
+
+                maintenance.Id,
+
+                $"maintenance-overdue:" +
+                $"{maintenance.Id:N}:{dueDate:yyyyMMdd}"
+            );
+        }
+
+        // MAINTENANCE DUE TODAY
+
+        return new Reminder(
+            NotificationType.MaintenanceDueToday,
+
+            "Maintenance due today",
+
+            $"Maintenance {maintenance.MaintenanceCode} " +
+            "is expected to be completed today.",
+
+            "AssetMaintenance",
+
+            maintenance.Id,
+
+            $"maintenance-due-today:" +
+            $"{maintenance.Id:N}:{dueDate:yyyyMMdd}"
+        );
+    }
+
+    // PROCESS AND SAVE REMINDER
+
+    private async Task<int> ProcessReminderAsync(
+        Guid organizationId,
+        Guid entityId,
+        DateOnly today,
+        bool isMaintenance,
         CancellationToken cancellationToken)
     {
         try
@@ -94,7 +328,7 @@ public class OverdueRentalAlertService
                     IsolationLevel.Serializable,
                     cancellationToken);
 
-            // Verify organization is still active
+            // Verify organization
 
             var organizationActive =
                 await _context.Organizations.AnyAsync(
@@ -107,31 +341,34 @@ public class OverdueRentalAlertService
                 return 0;
             }
 
-            // Recheck reservation before issuing notifications
+            // Build appropriate reminder
 
-            var reservation =
-                await _context.Reservations
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Where(x =>
-                        x.OrganizationId == organizationId &&
-                        x.Id == reservationId &&
-                        x.Status == ReservationStatus.CheckedOut &&
-                        x.EndDate < today)
-                    .Select(x => new
-                    {
-                        x.Id,
-                        x.ReservationCode,
-                        x.EndDate
-                    })
-                    .FirstOrDefaultAsync(cancellationToken);
+            var reminder = isMaintenance
 
-            if (reservation == null)
+                ? await BuildMaintenanceReminderAsync(
+                    organizationId,
+                    entityId,
+                    today,
+                    cancellationToken)
+
+                : await BuildRentalReminderAsync(
+                    organizationId,
+                    entityId,
+                    today,
+                    cancellationToken);
+
+            if (reminder == null)
             {
                 return 0;
             }
 
-            // Retrieve active employees with operational roles
+            // Select recipient roles
+
+            var recipientRoles = isMaintenance
+                ? MaintenanceRecipientRoles
+                : RentalRecipientRoles;
+
+            // Find active recipients
 
             var recipientIds = await
                 (
@@ -148,7 +385,7 @@ public class OverdueRentalAlertService
                         user.IsActive &&
                         !user.IsInvitationPending &&
                         role.Name != null &&
-                        RecipientRoles.Contains(role.Name)
+                        recipientRoles.Contains(role.Name)
 
                     select user.Id
                 )
@@ -160,12 +397,7 @@ public class OverdueRentalAlertService
                 return 0;
             }
 
-            // Generate unique notification key
-
-            var deduplicationKey =
-                $"reservation-overdue:{reservation.Id:N}";
-
-            // Retrieve employees who already received an alert
+            // Find existing notifications
 
             var notifiedUsers =
                 await _context.Notifications
@@ -173,14 +405,15 @@ public class OverdueRentalAlertService
                     .AsNoTracking()
                     .Where(x =>
                         x.OrganizationId == organizationId &&
-                        x.DeduplicationKey == deduplicationKey)
+                        x.DeduplicationKey ==
+                            reminder.DeduplicationKey)
                     .Select(x => x.RecipientUserId)
                     .ToListAsync(cancellationToken);
 
             var notifiedUserSet =
                 notifiedUsers.ToHashSet();
 
-            // Find recipients without existing notifications
+            // Exclude employees already notified
 
             var newRecipients = recipientIds
                 .Where(x =>
@@ -192,28 +425,26 @@ public class OverdueRentalAlertService
                 return 0;
             }
 
-            // Calculate overdue days
+            // Create notifications
 
-            var overdueDays =
-                today.DayNumber -
-                reservation.EndDate.DayNumber;
-
-            // Generate notifications
-
-            foreach (var userId in newRecipients)
+            foreach (var recipientId in newRecipients)
             {
                 _context.AddNotification(
                     organizationId,
-                    userId,
-                    NotificationType.ReservationOverdue,
-                    "Overdue rental",
-                    $"Reservation {reservation.ReservationCode} " +
-                    $"is {overdueDays} day(s) overdue. " +
-                    $"Expected return date: " +
-                    $"{reservation.EndDate:yyyy-MM-dd}.",
-                    entityType: "Reservation",
-                    entityId: reservation.Id,
-                    deduplicationKey: deduplicationKey);
+
+                    recipientId,
+
+                    reminder.Type,
+
+                    reminder.Title,
+
+                    reminder.Message,
+
+                    reminder.EntityType,
+
+                    reminder.EntityId,
+
+                    reminder.DeduplicationKey);
             }
 
             await _context.SaveChangesAsync(
@@ -229,8 +460,7 @@ public class OverdueRentalAlertService
             { Number: 2601 or 2627 or 1205 })
         {
             _logger.LogWarning(
-                "Overdue notification conflict. " +
-                "The operation will be checked again.");
+                "Scheduled reminder database conflict.");
 
             return 0;
         }
@@ -238,7 +468,7 @@ public class OverdueRentalAlertService
             when (ex.Number is 2601 or 2627 or 1205)
         {
             _logger.LogWarning(
-                "Overdue notification database conflict.");
+                "Scheduled reminder database conflict.");
 
             return 0;
         }

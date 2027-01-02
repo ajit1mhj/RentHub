@@ -55,8 +55,8 @@ public class OverdueRentalBackgroundService
                     stoppingToken);
 
                 _logger.LogInformation(
-                    "Overdue rental scan completed. " +
-                    "{Count} notifications created.",
+                   "Scheduled reminder scan completed. " +
+                   "{Count} notifications created.",
                     count);
             }
             catch (OperationCanceledException)

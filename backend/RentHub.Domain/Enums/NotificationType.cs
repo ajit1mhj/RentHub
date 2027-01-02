@@ -13,5 +13,8 @@ public enum NotificationType
     MaintenanceCompleted = 6,
     PaymentDue = 7,
     EmployeeRoleChanged = 8,
-    Welcome = 9
+    Welcome = 9,
+
+    ReservationDueTomorrow = 10,
+    MaintenanceDueToday = 11
 }
